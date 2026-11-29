@@ -128,10 +128,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cover-photos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Cover Photos
+         * @description Landscape photos from Unsplash matching `query` (24 per page). Credit the photographer
+         *     wherever a photo is shown.
+         */
+        get: operations["search_cover_photos_v1_cover_photos_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * Cover
+         * @description An event's cover photo from Unsplash. Built by the server from Unsplash's own data
+         *     (never from client input), so the image URL and the credit can't be faked.
+         */
+        Cover: {
+            /** Photoid */
+            photoId: string;
+            /**
+             * Url
+             * @description Unsplash 'raw' image URL; add w/q/fm parameters for a size
+             */
+            url: string;
+            /** Alt */
+            alt: string;
+            /**
+             * Color
+             * @description The photo's dominant colour (#rrggbb), shown while it loads
+             */
+            color: string;
+            /** Photographername */
+            photographerName: string;
+            /**
+             * Photographerurl
+             * @description Photographer's Unsplash profile (credit link)
+             */
+            photographerUrl: string;
+        };
+        /** CoverSearchPage */
+        CoverSearchPage: {
+            /** Items */
+            items: components["schemas"]["Cover"][];
+            /** Page */
+            page: number;
+            /** Totalpages */
+            totalPages: number;
+        };
         /** ErrorDetail */
         ErrorDetail: {
             /**
@@ -174,6 +232,11 @@ export interface components {
             startsAt: string;
             /** Capacity */
             capacity: number;
+            /**
+             * Coverphotoid
+             * @description Unsplash photo ID from GET /v1/cover-photos
+             */
+            coverPhotoId?: string | null;
         };
         /** EventOut */
         EventOut: {
@@ -192,6 +255,7 @@ export interface components {
             /** Capacity */
             capacity: number;
             status: components["schemas"]["EventStatus"];
+            cover?: components["schemas"]["Cover"] | null;
         };
         /** EventPage */
         EventPage: {
@@ -208,6 +272,7 @@ export interface components {
         /**
          * EventUpdate
          * @description PATCH /v1/events/{id} body. Only the fields sent are changed.
+         *     `coverPhotoId: null` removes the cover; other fields can't be null.
          */
         EventUpdate: {
             /** Title */
@@ -219,6 +284,11 @@ export interface components {
             startsAt?: string | null;
             /** Capacity */
             capacity?: number | null;
+            /**
+             * Coverphotoid
+             * @description Unsplash photo ID from GET /v1/cover-photos; null removes it
+             */
+            coverPhotoId?: string | null;
         };
         /** Venue */
         Venue: {
@@ -350,6 +420,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description A service this request depends on (e.g. Unsplash) is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     get_event_v1_events__event_id__get: {
@@ -454,6 +533,15 @@ export interface operations {
             };
             /** @description Request failed validation */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A service this request depends on (e.g. Unsplash) is unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -638,6 +726,65 @@ export interface operations {
             };
             /** @description Request failed validation */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    search_cover_photos_v1_cover_photos_get: {
+        parameters: {
+            query: {
+                query: string;
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CoverSearchPage"];
+                };
+            };
+            /** @description No valid identity */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Signed in, but not allowed (wrong role or not the owner) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request failed validation */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A service this request depends on (e.g. Unsplash) is unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

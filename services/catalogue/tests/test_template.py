@@ -13,6 +13,7 @@ EXPECTED_DYNAMODB_ACTIONS = {
     "dynamodb:UpdateItem",
     "dynamodb:Query",
 }
+UNSPLASH_KEY_PARAM = "/tessera/${Env}/unsplash/access-key"
 
 
 def function_props() -> dict:
@@ -27,11 +28,20 @@ def test_function_policy_is_least_privilege():
     statements = policy_statements()
     actions = {a for s in statements for a in s["Action"]}
 
-    assert actions == EXPECTED_DYNAMODB_ACTIONS
+    assert actions == EXPECTED_DYNAMODB_ACTIONS | {"ssm:GetParameter"}
     for statement in statements:
         assert statement["Effect"] == "Allow"
         assert "*" not in statement["Action"]
-        assert statement["Resource"] != "*"  # always scoped to our table
+        assert statement["Resource"] != "*"  # always scoped to one resource
+
+
+def test_ssm_access_is_only_the_unsplash_key_the_app_reads():
+    (statement,) = [s for s in policy_statements() if s["Action"] == ["ssm:GetParameter"]]
+    env = function_props()["Environment"]["Variables"]
+
+    assert statement["Resource"]["!Sub"].endswith(":parameter" + UNSPLASH_KEY_PARAM)
+    assert env["UNSPLASH_ACCESS_KEY_PARAM"] == {"!Sub": UNSPLASH_KEY_PARAM}
+    assert not any("kms:" in a for s in policy_statements() for a in s["Action"])
 
 
 def test_query_is_the_only_action_on_indexes():

@@ -34,6 +34,7 @@ _DESCRIPTIONS = {
     404: "Not found (or not visible to this caller)",
     409: "Conflict with the resource's current state",
     422: "Request failed validation",
+    503: "A service this request depends on (e.g. Unsplash) is unavailable",
 }
 
 

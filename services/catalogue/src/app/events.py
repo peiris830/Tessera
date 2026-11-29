@@ -19,7 +19,8 @@ from fastapi import APIRouter, Query, Response
 from pydantic import AwareDatetime
 
 from app.auth import Caller, OrganiserCaller
-from app.dependencies import Repo
+from app.covers import lookup_cover
+from app.dependencies import Repo, Unsplash
 from app.errors import APIError, error_responses
 from app.models import Event, EventCreate, EventOut, EventPage, EventStatus, EventUpdate
 from app.pagination import MAX_TOKEN_LENGTH, InvalidPageTokenError, decode_token, encode_token
@@ -87,11 +88,16 @@ def get_event(event_id: str, repo: Repo) -> EventOut:
 # ---------- manage (organisers) ----------
 
 
-@router.post("", status_code=201, response_model=EventOut, responses=error_responses(401, 403, 422))
+@router.post(
+    "", status_code=201, response_model=EventOut, responses=error_responses(401, 403, 422, 503)
+)
 def create_event(
-    body: EventCreate, caller: OrganiserCaller, repo: Repo, response: Response
+    body: EventCreate, caller: OrganiserCaller, repo: Repo, unsplash: Unsplash, response: Response
 ) -> EventOut:
     """Create a DRAFT event owned by the caller. Publish it separately."""
+    cover, download = (None, None)
+    if body.cover_photo_id:
+        cover, download = lookup_cover(unsplash, body.cover_photo_id)
     now = datetime.now(UTC)
     event = Event(
         event_id=str(uuid.uuid4()),
@@ -99,18 +105,25 @@ def create_event(
         status=EventStatus.DRAFT,
         created_at=now,
         updated_at=now,
-        **body.model_dump(),
+        cover=cover,
+        **body.model_dump(exclude={"cover_photo_id"}),
     )
     repo.create(event)
+    if download:
+        unsplash.track_download(download)  # only once the photo is really used
     logger.info("event created", extra={"eventId": event.event_id, "organiserId": caller.user_id})
     response.headers["Location"] = f"/v1/events/{event.event_id}"
     return EventOut.from_event(event)
 
 
 @router.patch(
-    "/{event_id}", response_model=EventOut, responses=error_responses(401, 403, 404, 409, 422)
+    "/{event_id}",
+    response_model=EventOut,
+    responses=error_responses(401, 403, 404, 409, 422, 503),
 )
-def update_event(event_id: str, body: EventUpdate, caller: OrganiserCaller, repo: Repo) -> EventOut:
+def update_event(
+    event_id: str, body: EventUpdate, caller: OrganiserCaller, repo: Repo, unsplash: Unsplash
+) -> EventOut:
     event = load_owned(repo, event_id, caller)
     changes = body.model_dump(exclude_unset=True)
 
@@ -124,6 +137,19 @@ def update_event(event_id: str, body: EventUpdate, caller: OrganiserCaller, repo
         # Reservation snapshots capacity once bookings start (ADR 0003).
         raise APIError(409, "CAPACITY_LOCKED", "Capacity can't change after publishing")
 
+    # Cover: look the photo up only after the state checks (no Unsplash call wasted on a
+    # refused update) and only if it actually changes.
+    download = None
+    if "cover_photo_id" in changes:
+        photo_id = changes.pop("cover_photo_id")
+        if photo_id is None:
+            if event.cover is not None:
+                changes["cover"] = None  # removed: back to the generated mosaic
+        elif event.cover is None or event.cover.photo_id != photo_id:
+            changes["cover"], download = lookup_cover(unsplash, photo_id)
+    if not changes:
+        return EventOut.from_event(event)  # only an unchanged cover was sent
+
     try:
         updated = repo.update_fields(
             event_id,
@@ -134,6 +160,8 @@ def update_event(event_id: str, body: EventUpdate, caller: OrganiserCaller, repo
         )
     except EventConflictError as exc:
         raise _concurrent_change() from exc
+    if download:
+        unsplash.track_download(download)
     logger.info("event updated", extra={"eventId": event_id, "fields": sorted(changes)})
     return EventOut.from_event(updated)
 

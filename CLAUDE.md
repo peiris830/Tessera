@@ -173,6 +173,18 @@ README.md                overview, prerequisites, config variable names, deploy/
   as plain-language form alert (+ Reload for EVENT_STATE_CONFLICT), correlation ID shown;
   saves refresh the organiser list and the public Browse cache.
 - Unsplash photos in 5e; organiser photo upload later.
+- 5e (agreed): organiser-only `GET /v1/cover-photos?query=&page=` in Catalogue proxies Unsplash
+  search (key in SSM SecureString `/tessera/<env>/unsplash/access-key`, created by hand, read
+  at cold start; search on Enter; 10-min cache in Lambda + browser; 503
+  `COVER_SERVICE_UNAVAILABLE` when Unsplash is down/limited/unconfigured). Client sends only
+  `coverPhotoId` (string, or null to remove); server looks the photo up, stores
+  `cover {photoId, url, alt, color, photographerName, photographerUrl}` and sends the
+  required download ping. Hotlinked from images.unsplash.com with size params; credit in
+  picker + detail hero; mosaic fallback (no photo / load error). Picker = large modal grid
+  (search prefilled from title, Load more); picked photo saved with Save changes/Create.
+  Seed script sets covers by default from a committed per-genre photo-ID list (~2 Unsplash
+  calls per published event, only when seeding; `--no-covers`; on rate limit keep mosaics +
+  warn). Split: 5e-1 backend + deploy, 5e-2 frontend + seed.
 ## Current status
 - [x] Phase 1 – Step 1: repo scaffold + architecture diagram (docs/architecture.md, ADR 0001)
 - [x] Open architecture questions resolved as ADRs 0002–0004
@@ -220,6 +232,13 @@ README.md                overview, prerequisites, config variable names, deploy/
     `createMemoryRouter`); fakeCatalogue implements organiser routes and their 409/422 rules
   - [ ] 5e: Unsplash cover photos via organiser-only backend proxy (key in SSM SecureString,
     cover URL restricted to images.unsplash.com, attribution, mosaic fallback)
+    - [x] 5e-1 (deployed, key in SSM, 153 Catalogue tests, 32 e2e pass incl. real Unsplash): `app/unsplash.py` (stdlib urllib, 3 s timeout, host checks, 10-min
+      search cache, download ping), `SsmKey` + `get_unsplash` in dependencies.py,
+      `app/covers.py` (`GET /v1/cover-photos`, `lookup_cover`), `coverPhotoId` on
+      create/PATCH (null removes; REMOVE in DynamoDB), `cover` on EventOut, template env
+      `UNSPLASH_ACCESS_KEY_PARAM` + `ssm:GetParameter` on that one parameter; frontend types
+      regenerated
+    - [ ] 5e-2: picker modal, covers in lists/detail with credit + mosaic fallback, seed covers
 - [ ] Later (after step 4): local dev environment: docker-compose with DynamoDB Local,
   AWS_ENDPOINT_URL, table bootstrap from template.yaml, local-only auth shortcut that refuses
   to start inside Lambda; e2e smoke tests runnable against local or AWS

@@ -124,6 +124,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: A service this request depends on (e.g. Unsplash) is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
       security:
       - cognitoJwt: []
   /v1/events/{event_id}:
@@ -211,6 +217,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: Request failed validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: A service this request depends on (e.g. Unsplash) is unavailable
           content:
             application/json:
               schema:
@@ -380,8 +392,124 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
       security:
       - cognitoJwt: []
+  /v1/cover-photos:
+    get:
+      tags:
+      - cover photos
+      summary: Search Cover Photos
+      description: 'Landscape photos from Unsplash matching `query` (24 per page).
+        Credit the photographer
+
+        wherever a photo is shown.'
+      operationId: search_cover_photos_v1_cover_photos_get
+      parameters:
+      - name: query
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+          title: Query
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 50
+          minimum: 1
+          default: 1
+          title: Page
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoverSearchPage'
+        '401':
+          description: No valid identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Signed in, but not allowed (wrong role or not the owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: A service this request depends on (e.g. Unsplash) is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - cognitoJwt: []
 components:
   schemas:
+    Cover:
+      properties:
+        photoId:
+          type: string
+          title: Photoid
+        url:
+          type: string
+          title: Url
+          description: Unsplash 'raw' image URL; add w/q/fm parameters for a size
+        alt:
+          type: string
+          title: Alt
+        color:
+          type: string
+          title: Color
+          description: The photo's dominant colour (#rrggbb), shown while it loads
+        photographerName:
+          type: string
+          title: Photographername
+        photographerUrl:
+          type: string
+          title: Photographerurl
+          description: Photographer's Unsplash profile (credit link)
+      type: object
+      required:
+      - photoId
+      - url
+      - alt
+      - color
+      - photographerName
+      - photographerUrl
+      title: Cover
+      description: 'An event''s cover photo from Unsplash. Built by the server from
+        Unsplash''s own data
+
+        (never from client input), so the image URL and the credit can''t be faked.'
+    CoverSearchPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/Cover'
+          type: array
+          title: Items
+        page:
+          type: integer
+          title: Page
+        totalPages:
+          type: integer
+          title: Totalpages
+      type: object
+      required:
+      - items
+      - page
+      - totalPages
+      title: CoverSearchPage
     ErrorDetail:
       properties:
         code:
@@ -436,6 +564,15 @@ components:
           maximum: 1000000.0
           exclusiveMinimum: 0.0
           title: Capacity
+        coverPhotoId:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9_-]+$
+          - type: 'null'
+          title: Coverphotoid
+          description: Unsplash photo ID from GET /v1/cover-photos
       additionalProperties: false
       type: object
       required:
@@ -468,6 +605,10 @@ components:
           title: Capacity
         status:
           $ref: '#/components/schemas/EventStatus'
+        cover:
+          anyOf:
+          - $ref: '#/components/schemas/Cover'
+          - type: 'null'
       type: object
       required:
       - eventId
@@ -533,10 +674,21 @@ components:
             exclusiveMinimum: 0.0
           - type: 'null'
           title: Capacity
+        coverPhotoId:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+            pattern: ^[A-Za-z0-9_-]+$
+          - type: 'null'
+          title: Coverphotoid
+          description: Unsplash photo ID from GET /v1/cover-photos; null removes it
       additionalProperties: false
       type: object
       title: EventUpdate
-      description: PATCH /v1/events/{id} body. Only the fields sent are changed.
+      description: 'PATCH /v1/events/{id} body. Only the fields sent are changed.
+
+        `coverPhotoId: null` removes the cover; other fields can''t be null.'
     Venue:
       properties:
         name:

@@ -220,3 +220,42 @@ def test_browse_window_with_to(http: httpx.Client):
 
     backwards = {"from": "2030-02-01T00:00:00Z", "to": "2030-01-01T00:00:00Z"}
     assert http.get("/v1/events", params=backwards).status_code == 422
+
+
+# ---------------------------------------------------------------- cover photos (Unsplash)
+# Each run spends ~3 of the 50 hourly Unsplash calls (search, lookup, download ping).
+
+
+def test_cover_photo_search_is_for_organisers_only(http: httpx.Client, as_user):
+    response = http.get(
+        "/v1/cover-photos", params={"query": "concert"}, headers=as_user("attendee1@example.com")
+    )
+    assert response.status_code == 403
+    assert http.get("/v1/cover-photos", params={"query": "concert"}).status_code == 401
+
+
+def test_cover_photo_search_and_cover_on_an_event(
+    http: httpx.Client, as_user, created_events: list[str]
+):
+    owner = as_user("organiser1@example.com")
+    search = http.get("/v1/cover-photos", params={"query": "concert stage"}, headers=owner)
+    if search.status_code == 503:
+        pytest.skip("Unsplash unavailable (key not in SSM yet, or hourly limit used up)")
+    assert search.status_code == 200, search.text
+    photo = search.json()["items"][0]
+    assert photo["url"].startswith("https://images.unsplash.com/")
+    assert photo["photographerUrl"].startswith("https://unsplash.com/")
+
+    created = http.post(
+        "/v1/events", json={**new_event_body(), "coverPhotoId": photo["photoId"]}, headers=owner
+    )
+    assert created.status_code == 201, created.text
+    event = created.json()
+    created_events.append(event["eventId"])
+    assert event["cover"]["photoId"] == photo["photoId"]
+
+    removed = http.patch(
+        f"/v1/events/{event['eventId']}", json={"coverPhotoId": None}, headers=owner
+    )
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["cover"] is None

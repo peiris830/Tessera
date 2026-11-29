@@ -50,6 +50,28 @@ def _require_future(value: datetime) -> datetime:
 # A reusable type: timezone-aware AND in the future.
 FutureDatetime = Annotated[AwareDatetime, AfterValidator(_require_future)]
 
+# An Unsplash photo ID (e.g. "Dwu85P9SOIk"). The pattern also stops anything that could change
+# the URL path when the ID is put into an Unsplash API URL.
+PhotoId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=64)]
+
+
+class Cover(CamelModel):
+    """An event's cover photo from Unsplash. Built by the server from Unsplash's own data
+    (never from client input), so the image URL and the credit can't be faked."""
+
+    photo_id: str
+    url: str = Field(description="Unsplash 'raw' image URL; add w/q/fm parameters for a size")
+    alt: str
+    color: str = Field(description="The photo's dominant colour (#rrggbb), shown while it loads")
+    photographer_name: str
+    photographer_url: str = Field(description="Photographer's Unsplash profile (credit link)")
+
+
+class CoverSearchPage(CamelModel):
+    items: list[Cover]
+    page: int
+    total_pages: int
+
 
 class Event(BaseModel):
     event_id: str
@@ -62,6 +84,7 @@ class Event(BaseModel):
     status: EventStatus
     created_at: AwareDatetime
     updated_at: AwareDatetime
+    cover: Cover | None = None
 
 
 class EventCreate(InputModel):
@@ -72,23 +95,30 @@ class EventCreate(InputModel):
     venue: Venue
     starts_at: FutureDatetime
     capacity: int = Field(gt=0, le=1_000_000)
+    cover_photo_id: PhotoId | None = Field(
+        default=None, description="Unsplash photo ID from GET /v1/cover-photos"
+    )
 
 
 class EventUpdate(InputModel):
-    """PATCH /v1/events/{id} body. Only the fields sent are changed."""
+    """PATCH /v1/events/{id} body. Only the fields sent are changed.
+    `coverPhotoId: null` removes the cover; other fields can't be null."""
 
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     venue: Venue | None = None
     starts_at: FutureDatetime | None = None
     capacity: int | None = Field(default=None, gt=0, le=1_000_000)
+    cover_photo_id: PhotoId | None = Field(
+        default=None, description="Unsplash photo ID from GET /v1/cover-photos; null removes it"
+    )
 
     @model_validator(mode="after")
     def _at_least_one_non_null_field(self) -> "EventUpdate":
         changes = self.model_dump(exclude_unset=True)
         if not changes:
             raise ValueError("at least one field must be provided")
-        if any(value is None for value in changes.values()):
+        if any(value is None for name, value in changes.items() if name != "cover_photo_id"):
             raise ValueError("fields cannot be set to null")
         return self
 
@@ -101,6 +131,7 @@ class EventOut(CamelModel):
     starts_at: datetime
     capacity: int
     status: EventStatus
+    cover: Cover | None = None
 
     @classmethod
     def from_event(cls, event: Event) -> "EventOut":
@@ -112,6 +143,7 @@ class EventOut(CamelModel):
             starts_at=event.starts_at.astimezone(UTC),
             capacity=event.capacity,
             status=event.status,
+            cover=event.cover,
         )
 
 

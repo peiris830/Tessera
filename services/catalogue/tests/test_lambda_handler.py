@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.dependencies import get_repository
+from app.dependencies import get_repository, get_unsplash
 from app.main import app as lambda_app
 from app.main import handler
 
@@ -57,9 +57,10 @@ def http_api_event(
 
 
 @pytest.fixture
-def lambda_repo(repo):
+def lambda_repo(repo, unsplash):
     """Point the real module-level app (the one `handler` serves) at the moto table."""
     lambda_app.dependency_overrides[get_repository] = lambda: repo
+    lambda_app.dependency_overrides[get_unsplash] = lambda: unsplash
     yield repo
     lambda_app.dependency_overrides.clear()
 

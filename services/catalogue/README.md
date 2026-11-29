@@ -14,6 +14,20 @@
 | POST | `/v1/events/{eventId}/publish` | owning organiser | DRAFT → PUBLISHED; must start in the future |
 | GET | `/v1/organisers/me/events` | organiser | caller's own events, all statuses |
 | GET | `/v1/organisers/me/events/{eventId}` | owning organiser | one of the caller's events, drafts included |
+| GET | `/v1/cover-photos` | organiser | Unsplash photo search proxy; `query`, `page` (24 per page); `503 COVER_SERVICE_UNAVAILABLE` if Unsplash is unavailable |
+
+**Cover photos (Unsplash):** create and PATCH take `coverPhotoId` (PATCH: `null` removes it).
+The server looks the photo up on Unsplash itself, stores `cover` (`photoId`, `url`, `alt`,
+`color`, `photographerName`, `photographerUrl`) and sends Unsplash's download ping; clients
+can't supply cover details. Events without a cover return `"cover": null` (the frontend
+shows the generated mosaic). The Unsplash access key is an SSM SecureString created by hand:
+
+```powershell
+$secure = Read-Host "Unsplash access key" -AsSecureString   # run line by line
+$key = [Net.NetworkCredential]::new('', $secure).Password
+aws ssm put-parameter --name /tessera/dev/unsplash/access-key --type SecureString --value="$key"
+Remove-Variable key, secure
+```
 
 **CORS:** browsers may call the API from the origins in the `AllowedOrigins` template parameter
 (default `http://localhost:5173`). Preflight `OPTIONS` requests go through a token-less route
@@ -34,6 +48,7 @@ the change → `409`. Identity comes only from API Gateway's verified JWT claims
 - [x] 4: deployed to dev (`tessera-dev-catalogue`); e2e smoke tests in `tests/e2e/`
 - [x] 5b-1: public browsing, owner draft route, CORS for the frontend
 - [x] 5c: `to` date bound on browse (key range on `by-status-start`, pinned in the page token)
+- [x] 5e-1: Unsplash cover photos: search proxy, `coverPhotoId` / `cover` on events
 
 ## Data model (`events` table)
 
@@ -93,11 +108,13 @@ Only `src/` is packaged into the Lambda (SAM `CodeUri: src/`).
 | `src/app/models.py` | `Event` (internal), request bodies, `EventOut`/`EventPage` (public API) |
 | `src/app/repository.py` | The only DynamoDB code: conditional create/update/publish, get, queries |
 | `src/app/pagination.py` | Encode/decode the opaque `nextToken` |
-| `src/app/dependencies.py` | `get_repository()`: the table client, overridden in tests |
+| `src/app/dependencies.py` | `get_repository()` (the table) and `get_unsplash()` (client + `SsmKey`), overridden in tests |
+| `src/app/unsplash.py` | The only Unsplash code: search (cached 10 min), photo lookup, download ping, host checks |
+| `src/app/covers.py` | `/v1/cover-photos` and `lookup_cover` (Unsplash errors → 422/503) |
 | `src/app/auth.py` | `Caller` from API Gateway JWT claims; `get_caller` (401), `require_organiser` (403) |
 | `src/app/events.py` | `/v1/events` routes: browse + organiser management |
 | `src/app/organisers.py` | `/v1/organisers/me/events` |
-| `template.yaml` | SAM template: table, function, HTTP API + JWT authorizer, log groups, SSM URL |
+| `template.yaml` | SAM template: table, function, HTTP API + JWT authorizer, log groups, SSM URL, read access to the Unsplash key |
 | `openapi.yaml` | Generated API spec (`scripts/export_openapi.py`); a test fails if it drifts |
 | `tests/` | pytest suite; `tests/cfn.py` reads `template.yaml` so moto builds the same table |
 | `requirements-dev.txt` | Local tools and test dependencies (not packaged) |

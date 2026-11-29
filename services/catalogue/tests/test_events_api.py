@@ -19,8 +19,9 @@ def test_get_event_returns_public_fields_in_camel_case(client, repo):
     assert body["startsAt"].endswith("Z")
     assert body["venue"] == {"name": "Test Hall", "city": "Testville"}
     assert set(body) == {
-        "eventId", "title", "description", "venue", "startsAt", "capacity", "status"
+        "eventId", "title", "description", "venue", "startsAt", "capacity", "status", "cover"
     }  # fmt: skip
+    assert body["cover"] is None  # no photo: the frontend shows the generated mosaic
     assert "organiserId" not in body
 
 

@@ -15,6 +15,7 @@ from fastapi.openapi.utils import get_openapi
 from mangum import Mangum
 
 from app.correlation import HEADER, resolve_correlation_id, set_correlation_id
+from app.covers import router as covers_router
 from app.errors import error_response, register_error_handlers
 from app.events import router as events_router
 from app.logging_config import configure_logging
@@ -78,6 +79,7 @@ def create_app() -> FastAPI:
 
     app.include_router(events_router)
     app.include_router(organisers_router)
+    app.include_router(covers_router)
     return app
 
 

@@ -15,7 +15,7 @@ from typing import Any
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from app.models import Event, EventStatus, Venue
+from app.models import Cover, Event, EventStatus, Venue
 from app.pagination import InvalidPageTokenError
 
 BY_STATUS_START = "by-status-start"
@@ -28,6 +28,7 @@ _UPDATABLE_ATTRS = {
     "venue": "venue",
     "starts_at": "startsAt",
     "capacity": "capacity",
+    "cover": "cover",
 }
 
 # Every write is conditional. `attribute_exists(eventId)` matters because UpdateItem is an
@@ -136,7 +137,8 @@ class EventRepository:
         expected_status: EventStatus,
         now: datetime,
     ) -> Event:
-        """Apply `changes` (model field names) if the event is still owned and in that status."""
+        """Apply `changes` (model field names) if the event is still owned and in that status.
+        A value of None removes the attribute (used for `cover`)."""
         # "status" is a DynamoDB reserved word, so attribute names go through placeholders
         # (#name) and values through :placeholders, never string concatenation.
         names = {"#status": "status", "#updatedAt": "updatedAt"}
@@ -146,13 +148,20 @@ class EventRepository:
             ":now": to_iso(now),
         }
         assignments = ["#updatedAt = :now"]
+        removals = []
         for i, (field, value) in enumerate(changes.items()):
             names[f"#f{i}"] = _UPDATABLE_ATTRS[field]
+            if value is None:
+                removals.append(f"#f{i}")
+                continue
             values[f":v{i}"] = _serialise(field, value)
             assignments.append(f"#f{i} = :v{i}")
+        update = "SET " + ", ".join(assignments)
+        if removals:
+            update += " REMOVE " + ", ".join(removals)
         return self._conditional_update(
             event_id,
-            update="SET " + ", ".join(assignments),
+            update=update,
             condition=_OWNED_IN_STATE,
             names=names,
             values=values,
@@ -221,11 +230,17 @@ def _serialise(field: str, value: Any) -> Any:
         return to_iso(value)
     if field == "venue":
         return {"name": value["name"], "city": value["city"]}
+    if field == "cover":
+        return _cover_item(value)
     return value
 
 
+def _cover_item(cover: Cover) -> dict[str, str]:
+    return cover.model_dump(by_alias=True)  # camelCase keys, like the other attributes
+
+
 def _to_item(event: Event) -> dict[str, Any]:
-    return {
+    item = {
         "eventId": event.event_id,
         "organiserId": event.organiser_id,
         "title": event.title,
@@ -237,6 +252,9 @@ def _to_item(event: Event) -> dict[str, Any]:
         "createdAt": to_iso(event.created_at),
         "updatedAt": to_iso(event.updated_at),
     }
+    if event.cover is not None:
+        item["cover"] = _cover_item(event.cover)
+    return item
 
 
 def _from_item(item: dict[str, Any]) -> Event:
@@ -251,4 +269,5 @@ def _from_item(item: dict[str, Any]) -> Event:
         status=item["status"],
         created_at=item["createdAt"],
         updated_at=item["updatedAt"],
+        cover=Cover.model_validate(item["cover"]) if item.get("cover") else None,
     )

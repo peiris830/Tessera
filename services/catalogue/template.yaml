@@ -116,6 +116,11 @@ Resources:
         Variables:
           EVENTS_TABLE_NAME: !Ref EventsTable
           LOG_LEVEL: INFO
+          # Name (not value) of the SecureString holding the Unsplash access key. Created by
+          # hand (CloudFormation can't create SecureStrings); read by the app at runtime, so the
+          # key never appears in the template, the Lambda console or the environment.
+          UNSPLASH_ACCESS_KEY_PARAM: !Sub /tessera/${Env}/unsplash/access-key
+          UNSPLASH_APP_NAME: tessera # utm_source on credit links, as Unsplash asks
       LoggingConfig:
         LogGroup: !Ref CatalogueFunctionLogGroup
         LogFormat: Text # our app already writes one JSON object per line
@@ -136,6 +141,13 @@ Resources:
               Action:
                 - dynamodb:Query
               Resource: !Sub ${EventsTable.Arn}/index/*
+            # The Unsplash key, and nothing else in Parameter Store. No kms:Decrypt needed:
+            # the AWS-managed aws/ssm key lets the account's roles decrypt through SSM.
+            - Sid: ReadUnsplashKey
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/tessera/${Env}/unsplash/access-key
       # Each HttpApi event becomes a route on CatalogueApi. SAM also adds a resource-based
       # permission so that ONLY this API can invoke the function, which is why the code can
       # trust the JWT claims API Gateway passes in.

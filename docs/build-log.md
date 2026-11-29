@@ -969,3 +969,77 @@ sample data. No backend change: every endpoint already existed and passed the e2
   build pass.
 - **Browser:** not yet checked by hand against the live API; planned for the next browser
   session (create, publish, see it on Browse, edit, discard dialog).
+## Phase 1 – Step 5e-1: Unsplash cover photos (backend)
+
+**What:** organisers can search Unsplash through the Catalogue API and give events a cover
+photo.
+- `GET /v1/cover-photos?query=&page=` (organisers only): landscape, safe-search photos,
+  24 per page.
+- `coverPhotoId` on create and PATCH (`null` removes the cover); every event response has
+  `cover` (`photoId`, `url`, `alt`, `color`, `photographerName`, `photographerUrl`) or `null`.
+- `503 COVER_SERVICE_UNAVAILABLE` when Unsplash can't be used (no key, rate limited, down,
+  slow); an unknown photo is a `422` on `body.coverPhotoId`.
+- The access key lives in an SSM SecureString (`/tessera/dev/unsplash/access-key`), created
+  by hand; the Lambda reads it on first use.
+
+**Decisions (agreed before building):**
+- **Server-side proxy:** the key never reaches the browser, and only signed-in organisers can
+  spend the 50-per-hour demo allowance.
+- **Client sends only the photo ID:** the server fetches the photo from Unsplash itself, so
+  the stored image URL and photographer credit can't be faked. This costs one extra Unsplash
+  call per saved cover.
+- **SSM Parameter Store over Secrets Manager:** a standard SecureString is free, while Secrets
+  Manager costs $0.40/month. Rotation isn't needed for an API key we can regenerate by hand.
+- **Standard library `urllib`** instead of an HTTP package: three simple GET calls don't
+  justify a bigger Lambda bundle.
+
+**Concepts:**
+- **SSM SecureString:** a parameter encrypted with KMS. `GetParameter(WithDecryption=True)`
+  asks SSM to decrypt it. With the AWS-managed `aws/ssm` key, the key policy already lets the
+  account's roles decrypt *through SSM*, so the role needs only `ssm:GetParameter` on that one
+  parameter ARN (confirmed by the e2e test). CloudFormation can't create SecureStrings, which
+  also keeps the value out of templates and the Lambda console.
+- **Caching per execution environment:** the key and search results live in module memory,
+  reused while a Lambda instance stays warm. A missing key isn't cached, so creating the
+  parameter later works without a redeploy; a key Unsplash rejects (401) is forgotten and
+  re-read.
+- **Unsplash API terms:** hotlink images from `images.unsplash.com`, credit the photographer
+  with referral links (`utm_source=tessera&utm_medium=referral`), and call the photo's
+  `download_location` when it is actually used. The ping is sent only after the event write
+  succeeds and never fails a save.
+- **Validating a third party's data:** URLs from Unsplash must be https on Unsplash's own
+  hosts, and colours must match `#rrggbb`; anything else is dropped or replaced, because these
+  values end up in our pages.
+- **Saving the Unsplash allowance:** the state checks (cancelled, capacity) run before the
+  photo lookup, and re-sending the current cover makes no call.
+- **DynamoDB `REMOVE`:** removing a cover deletes the attribute in the same conditional
+  `UpdateItem` (`SET ... REMOVE cover`), rather than storing a null.
+
+**Problems hit:**
+- **`put-parameter` said "--value: expected one argument":** the commands were pasted in one go,
+  so `Read-Host` took the next pasted line as its input and `$key` stayed empty. Unsplash keys
+  can also start with `-`, which the CLI reads as an option. Running the commands line by line
+  with `--value="$key"` fixed both.
+- **The Lambda-handler test crashed (500)** after the change: it serves the real module-level
+  app, which now needs `UNSPLASH_ACCESS_KEY_PARAM`. The test overrides the Unsplash dependency
+  like it overrides the repository.
+- **A PowerShell single-quoted string kept a literal `` `n ``** in an edit (escapes only work
+  in double quotes); fixed by hand.
+
+**Cost:** $0. The standard parameter and the AWS-managed KMS key are free; there is one KMS
+decrypt per cold start, and Unsplash demo mode is free.
+
+**Verified:**
+- **Catalogue:** 153 tests (33 new):
+  - the Unsplash client against a scripted fake: the request it sends, mapping, the 10-minute
+    cache, URLs off Unsplash's hosts dropped, odd colours, 404, rate limit, 5xx, invalid JSON,
+    timeouts, a missing or rejected key, ping failures;
+  - `SsmKey` with moto;
+  - the API: organiser-only search, validation, 503, create and PATCH with set, change,
+    remove and re-send of a cover, client-supplied `cover` refused, path-changing IDs refused,
+    no Unsplash call on refused updates, public reads include the cover;
+  - the template: SSM access only to that one parameter, no KMS permission.
+- **Against AWS:** 32 e2e/script tests, including a real Unsplash search, creating an event
+  with a cover, and removing it.
+- **Frontend:** types regenerated; 72 Vitest tests and typecheck still pass (the UI comes in
+  5e-2).
