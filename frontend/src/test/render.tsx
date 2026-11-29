@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { CatalogueContext } from '../api/context'
 import { AppProviders } from '../app/AppProviders'
 import { type Role, type Session, SessionContext } from '../auth/session'
@@ -31,14 +31,16 @@ export function renderAt(
   session: Session = fakeSession(),
   catalogue: FakeCatalogue = fakeCatalogue(SAMPLE_EVENTS),
 ) {
+  // Same shape as main.tsx: a data router (so useBlocker works) around the app's own <Routes>.
+  const router = createMemoryRouter([{ path: '*', element: ui }], { initialEntries: [route] })
   const result = render(
-    <MemoryRouter initialEntries={[route]}>
-      <AppProviders env="test">
-        <SessionContext.Provider value={session}>
-          <CatalogueContext.Provider value={catalogue.client}>{ui}</CatalogueContext.Provider>
-        </SessionContext.Provider>
-      </AppProviders>
-    </MemoryRouter>,
+    <AppProviders env="test">
+      <SessionContext.Provider value={session}>
+        <CatalogueContext.Provider value={catalogue.client}>
+          <RouterProvider router={router} />
+        </CatalogueContext.Provider>
+      </SessionContext.Provider>
+    </AppProviders>,
   )
-  return { ...result, session, catalogue }
+  return { ...result, session, catalogue, router }
 }

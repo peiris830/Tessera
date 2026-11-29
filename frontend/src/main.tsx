@@ -11,7 +11,7 @@ import '@mantine/notifications/styles.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router'
+import { createBrowserRouter, RouterProvider } from 'react-router'
 import { CatalogueProvider } from './api/CatalogueProvider'
 import App from './app/App'
 import { AppProviders } from './app/AppProviders'
@@ -22,17 +22,18 @@ const root = createRoot(document.getElementById('root')!)
 
 try {
   const config = loadConfig()
+  // A data router (rather than <BrowserRouter>) enables useBlocker, which the organiser form
+  // uses to ask before discarding unsaved changes. The routes themselves live in App.tsx.
+  const router = createBrowserRouter([{ path: '*', element: <App /> }])
   root.render(
     <StrictMode>
-      <BrowserRouter>
-        <AppProviders>
-          <OidcSessionProvider config={config}>
-            <CatalogueProvider baseUrl={config.catalogueApiUrl}>
-              <App />
-            </CatalogueProvider>
-          </OidcSessionProvider>
-        </AppProviders>
-      </BrowserRouter>
+      <AppProviders>
+        <OidcSessionProvider config={config}>
+          <CatalogueProvider baseUrl={config.catalogueApiUrl}>
+            <RouterProvider router={router} />
+          </CatalogueProvider>
+        </OidcSessionProvider>
+      </AppProviders>
     </StrictMode>,
   )
 } catch (error) {

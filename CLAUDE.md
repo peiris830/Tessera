@@ -166,6 +166,12 @@ README.md                overview, prerequisites, config variable names, deploy/
   evening/weekend times, drafts (a cancelled one once a cancel endpoint exists), deterministic, `--count`, `--delete`,
   created through the real API as organiser1/2). Real event APIs rejected (terms, would
   mislead visitors, synthetic-data rule).
+- 5d (agreed): load all of the organiser's events automatically (100/page, cap 1,000) so
+  counts/filters are exact; wait for the server on save/publish (no optimistic updates);
+  after create, land on the new draft (edit + Publish); "Discard unsaved changes?" guard
+  (in-app navigation + tab close); PATCH sends only changed fields; 422 under fields, 409s
+  as plain-language form alert (+ Reload for EVENT_STATE_CONFLICT), correlation ID shown;
+  saves refresh the organiser list and the public Browse cache.
 - Unsplash photos in 5e; organiser photo upload later.
 ## Current status
 - [x] Phase 1 – Step 1: repo scaffold + architecture diagram (docs/architecture.md, ADR 0001)
@@ -203,7 +209,15 @@ README.md                overview, prerequisites, config variable names, deploy/
     placeholder, "Event not found"); CatalogueProvider (one client, bearer token); tests use
     `fakeCatalogue` through the real typed client; `scripts/synthetic_events.py` +
     `seed_events.py` (no cancelled event yet: the API has no cancel endpoint)
-  - [ ] 5d: live organiser console
+  - [x] 5d (72 Vitest tests, no backend change; **not yet checked by hand in the browser**:
+    do that during a later step, e.g. 5e):
+    organiser console on the live API: `features/organiser/queries.ts` (load all pages,
+    create/update/publish mutations refreshing my-events + Browse caches), `formMapping.ts`
+    (diff-only PATCH, UTC instants, 422 message → field), EventForm (server errors, lands on
+    new draft, Publish disabled while dirty), PublishDialog (form + row action),
+    SaveErrorAlert (401 sign-in, conflict reload, reference), UnsavedChangesGuard
+    (`useBlocker` + beforeunload; app now uses a data router: `createBrowserRouter`, tests
+    `createMemoryRouter`); fakeCatalogue implements organiser routes and their 409/422 rules
   - [ ] 5e: Unsplash cover photos via organiser-only backend proxy (key in SSM SecureString,
     cover URL restricted to images.unsplash.com, attribution, mosaic fallback)
 - [ ] Later (after step 4): local dev environment: docker-compose with DynamoDB Local,

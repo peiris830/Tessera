@@ -1,9 +1,10 @@
 import {
   ActionIcon,
-  Badge,
+  Alert,
   Button,
   Group,
   SegmentedControl,
+  Skeleton,
   Stack,
   Table,
   Text,
@@ -12,7 +13,7 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core'
-import { IconEdit, IconPlus, IconSearch, IconSend, IconSparkles } from '@tabler/icons-react'
+import { IconAlertTriangle, IconEdit, IconPlus, IconSearch, IconSend, IconSparkles } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import type { Event } from '../../api/catalogue'
@@ -21,9 +22,10 @@ import { SplitView } from '../../components/SplitView'
 import { formatEventDateShort } from '../../lib/datetime'
 import { EventDetail } from '../events/EventDetail'
 import { EventStatusBadge } from '../events/EventStatusBadge'
-import { SAMPLE_EVENTS } from '../events/fixtures'
 import { EventForm } from './EventForm'
 import classes from './MyEventsPage.module.css'
+import { PublishDialog } from './PublishDialog'
+import { MAX_EVENTS, useMyEvents } from './queries'
 
 type StatusFilter = 'ALL' | Event['status']
 const BASE = '/organiser/events'
@@ -36,7 +38,11 @@ export function MyEventsPage() {
   const [status, setStatus] = useState<StatusFilter>('ALL')
   const [query, setQuery] = useState('')
 
-  const events = SAMPLE_EVENTS // 5d: the caller's own events from /v1/organisers/me/events
+  const myEvents = useMyEvents()
+  const events = useMemo(() => myEvents.data?.events ?? [], [myEvents.data])
+  // Bumped after a conflict to reload the form with the server's latest copy.
+  const [formVersion, setFormVersion] = useState(0)
+  const [publishing, setPublishing] = useState<Event | null>(null)
   const counts = useMemo(() => {
     const c = { ALL: events.length, DRAFT: 0, PUBLISHED: 0, CANCELLED: 0 }
     for (const e of events) c[e.status] += 1
@@ -55,9 +61,6 @@ export function MyEventsPage() {
       <Group justify="space-between">
         <Group gap="sm">
           <Title order={1}>My events</Title>
-          <Badge variant="outline" color="amber.7">
-            Sample data
-          </Badge>
         </Group>
         <Button leftSection={<IconPlus size={16} />} onClick={() => navigate(`${BASE}/new`)}>
           New event
@@ -88,6 +91,24 @@ export function MyEventsPage() {
         />
       </Group>
 
+      {myEvents.data?.truncated && (
+        <Alert color="yellow" variant="light">
+          Showing your first {MAX_EVENTS} events.
+        </Alert>
+      )}
+      {myEvents.isPending ? (
+        <Stack gap="xs" aria-label="Loading your events">
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} height={44} radius="sm" />
+          ))}
+        </Stack>
+      ) : myEvents.isError ? (
+        <Alert color="red" icon={<IconAlertTriangle size={18} />} title="Couldn't load your events">
+          <Button size="xs" variant="light" color="red" onClick={() => void myEvents.refetch()}>
+            Retry
+          </Button>
+        </Alert>
+      ) : (
       <Table striped highlightOnHover verticalSpacing="sm" stickyHeader>
         <Table.Thead>
           <Table.Tr>
@@ -160,7 +181,7 @@ export function MyEventsPage() {
                         aria-label={`Publish ${e.title}`}
                         onClick={(click) => {
                           click.stopPropagation()
-                          navigate(`${BASE}/${e.eventId}`)
+                          setPublishing(e)
                         }}
                       >
                         <IconSend size={16} />
@@ -173,21 +194,50 @@ export function MyEventsPage() {
           ))}
         </Table.Tbody>
       </Table>
-      {visible.length === 0 && (
+      )}
+      {myEvents.isSuccess && visible.length === 0 && (
         <Text c="dimmed" ta="center" py="lg">
-          No events match this filter.
+          {events.length === 0 ? 'No events yet. Create your first one.' : 'No events match this filter.'}
         </Text>
       )}
+      {publishing && <PublishDialog event={publishing} opened onClose={() => setPublishing(null)} />}
     </Stack>
   )
 
-  const detail = creating ? (
-    <EventForm key="new" event={null} onClose={close} />
-  ) : selected?.status === 'CANCELLED' ? (
-    <EventDetail event={selected} />
-  ) : selected ? (
-    <EventForm key={selected.eventId} event={selected} onClose={close} />
-  ) : null
+  const reload = () => {
+    void myEvents.refetch().then(() => setFormVersion((v) => v + 1))
+  }
+  const openCreated = (saved: Event) => navigate(`${BASE}/${saved.eventId}`)
+  let detail = null
+  if (creating) {
+    detail = <EventForm key="new" event={null} onClose={close} onCreated={openCreated} onReload={reload} />
+  } else if (eventId && myEvents.isSuccess && !selected) {
+    detail = (
+      <Stack align="center" justify="center" gap="sm" mih={320} ta="center">
+        <Title order={2}>Event not found</Title>
+        <Text c="dimmed" fz="sm">
+          It isn't one of your events, or the link is wrong.
+        </Text>
+        <Button variant="light" size="xs" onClick={close}>
+          Back to my events
+        </Button>
+      </Stack>
+    )
+  } else if (selected?.status === 'CANCELLED') {
+    detail = <EventDetail event={selected} />
+  } else if (selected) {
+    detail = (
+      <EventForm
+        key={`${selected.eventId}:${formVersion}`}
+        event={selected}
+        onClose={close}
+        onCreated={openCreated}
+        onReload={reload}
+      />
+    )
+  } else if (eventId) {
+    detail = <Skeleton height={320} radius="md" aria-label="Loading event" />
+  }
 
   const placeholder = (
     <Stack align="center" justify="center" gap="md" mih={320} ta="center">

@@ -1,6 +1,6 @@
 /**
- * SAMPLE DATA for the layout preview (step 5a). Synthetic only. Replaced by live Catalogue
- * API data in steps 5c (browse) and 5d (organiser console); delete this file then.
+ * Synthetic sample events for tests (served by src/test/fakeCatalogue.ts). The app itself
+ * reads the Catalogue API; dev data comes from scripts/seed_events.py.
  */
 import type { Event } from '../../api/catalogue'
 

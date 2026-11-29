@@ -912,3 +912,60 @@ data, and dev has realistic events to show.
 - **Against AWS:** 26 e2e tests, including `to`. Seeded: 22 published + 3 drafts; the public
   API shows 22, and 6 in the next 7 days.
 - **Browser:** checked by hand. A visual polish pass is planned once the backend is stronger.
+## Phase 1 – Step 5d: organiser console on the live API
+
+**What:** the organiser's My events page and form use the deployed Catalogue API instead of
+sample data. No backend change: every endpoint already existed and passed the e2e tests.
+- **List:** loads all of the organiser's events (pages of 100, up to 1,000) so the status
+  counts and filters are exact; skeleton, error with Retry, "Showing your first 1,000".
+- **Create:** `POST /v1/events`, then the new draft opens in the form, ready to publish.
+- **Edit:** `PATCH /v1/events/{id}` with only the changed fields; capacity locked once
+  published; cancelled events are read-only.
+- **Publish:** confirm dialog from the form or a table row; disabled while the form has
+  unsaved changes (so what you publish is what is saved).
+- **Errors:** a 422 appears under the matching field; a 409 is a plain-language alert (with
+  **Reload the latest version** for `EVENT_STATE_CONFLICT`); a 401 offers sign-in; the
+  correlation ID is shown as a reference.
+- **"Discard unsaved changes?"** when leaving the form inside the app, and the browser's own
+  prompt when closing the tab.
+- A link to an event that isn't yours shows "Event not found".
+
+**Decisions (agreed before building):**
+- **Load everything** instead of paging: an organiser has tens of events, not thousands, and
+  exact counts matter more than the extra requests.
+- **Wait for the server** instead of optimistic updates: saves are rare and the server can
+  refuse them (409/422), so showing a change before it's accepted would mislead.
+- **Diff-only PATCH:** sending unchanged fields would overwrite someone else's edit made in
+  another tab, and sending capacity on a published event would be refused.
+
+**Concepts:**
+- **Mutations and cache updates (TanStack Query):** after a save, the returned event replaces
+  the cached copy in "my events" and the detail cache, and the public Browse queries are
+  marked stale so they refetch: one source of truth, no manual reloads.
+- **Data router and `useBlocker`:** React Router can only block navigation when routes run
+  through a data router (`createBrowserRouter`; `createMemoryRouter` in tests). The browser
+  tab close is a separate `beforeunload` event.
+- **Mapping server errors to fields:** the API's 422 message names the field
+  (`body.venue.city: ...`); `formMapping.fieldError` turns that into the form field's error.
+- **Dates:** the form edits local time; the API receives an exact UTC instant (`...Z`).
+
+**Problems hit:**
+- **A PowerShell helper named `R` silently did nothing:** `r` is the built-in alias for
+  `Invoke-History`, which wins over a function. Switched to editing files directly.
+- **A test's one-off failure hit the wrong request:** `failNextWith` was set before the list
+  had loaded, so the list request took it. The test now sets it after the form appears.
+- **Typing a single space made no change:** the form trims text, so `' '` equals the old value
+  and nothing is sent. The test types a visible character.
+- **The date-time picker in jsdom:** tests click through the real picker (next month, the
+  15th, submit) instead of typing a date.
+
+**Cost:** $0 (no deploy).
+
+**Verified:**
+- **Frontend:** 72 Vitest tests (21 new): paging over 150 events, create → lands on draft
+  with a UTC `startsAt`, diff-only PATCH, publish from form and row, Publish disabled while
+  dirty, 422 under the field, conflict + reload, capacity locked, 401 → sign-in, the
+  discard dialog, "Event not found", plus 9 `formMapping` unit tests. Typecheck, lint and
+  build pass.
+- **Browser:** not yet checked by hand against the live API; planned for the next browser
+  session (create, publish, see it on Browse, edit, discard dialog).

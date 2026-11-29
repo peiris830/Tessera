@@ -2,11 +2,9 @@ import {
   Alert,
   Button,
   Group,
-  Modal,
   NumberInput,
   SimpleGrid,
   Stack,
-  Text,
   Textarea,
   TextInput,
   Title,
@@ -18,64 +16,105 @@ import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import { IconLock } from '@tabler/icons-react'
 import dayjs from 'dayjs'
-import type { Event } from '../../api/catalogue'
+import { useCallback, useState } from 'react'
+import { ApiRequestError, type Event } from '../../api/catalogue'
 import { EventStatusBadge } from '../events/EventStatusBadge'
+import { fieldError, type FormValues, toCreateBody, toFormValues, toUpdateBody } from './formMapping'
+import { PublishDialog } from './PublishDialog'
+import { useCreateEvent, useUpdateEvent } from './queries'
+import { SaveErrorAlert } from './SaveErrorAlert'
+import { UnsavedChangesGuard } from './UnsavedChangesGuard'
 
-interface FormValues {
-  title: string
-  description: string
-  venueName: string
-  city: string
-  startsAt: string | null
-  capacity: number | string
+interface EventFormProps {
+  /** null = create a new draft. */
+  event: Event | null
+  onClose: () => void
+  /** After a draft is created: the page selects it (ready to publish). */
+  onCreated: (event: Event) => void
+  /** After a conflict: reload the latest server copy into the form. */
+  onReload: () => void
 }
 
 /**
- * Create / edit form in the organiser's detail pane. Validation mirrors the Catalogue API
- * (services/catalogue/src/app/models.py); the server still validates everything.
- * Saving is wired to the API in step 5d; for now it only shows a notification.
+ * Create / edit form in the organiser's detail pane. Client-side validation mirrors the API
+ * for quick feedback; the server validates everything again and its answer is final.
  */
-export function EventForm({ event, onClose }: { event: Event | null; onClose: () => void }) {
+export function EventForm({ event, onClose, onCreated, onReload }: EventFormProps) {
   const isPublished = event?.status === 'PUBLISHED'
-  const [confirmOpen, confirm] = useDisclosure(false)
+  const [publishOpen, publishDialog] = useDisclosure(false)
+  const [dirty, setDirty] = useState(false)
+  const [saveError, setSaveError] = useState<unknown>(null)
+  const create = useCreateEvent()
+  const update = useUpdateEvent(event?.eventId ?? '')
+  const saving = create.isPending || update.isPending
 
   const form = useForm<FormValues>({
     mode: 'uncontrolled',
-    initialValues: {
-      title: event?.title ?? '',
-      description: event?.description ?? '',
-      venueName: event?.venue.name ?? '',
-      city: event?.venue.city ?? '',
-      startsAt: event ? dayjs(event.startsAt).format('YYYY-MM-DD HH:mm:ss') : null,
-      capacity: event?.capacity ?? '',
-    },
+    initialValues: toFormValues(event),
+    onValuesChange: () => setDirty(form.isDirty()),
     validate: {
       title: (v) => (v.trim() ? null : 'Title is required'),
       venueName: (v) => (v.trim() ? null : 'Venue name is required'),
       city: (v) => (v.trim() ? null : 'City is required'),
-      startsAt: (v) =>
-        v && dayjs(v).isAfter(dayjs()) ? null : 'Start date and time must be in the future',
+      startsAt: (v) => (v && dayjs(v).isAfter(dayjs()) ? null : 'Start date and time must be in the future'),
       capacity: (v) =>
-        Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 1_000_000
-          ? null
-          : 'Whole number between 1 and 1,000,000',
+        Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 1_000_000 ? null : 'Whole number between 1 and 1,000,000',
     },
   })
+  const isDirty = useCallback(() => form.isDirty(), [form])
 
-  const notConnected = (action: string) => {
-    notifications.show({
-      title: `${action} (preview)`,
-      message: 'Saving to the Catalogue API is connected in step 5d.',
+  /** The server copy becomes the form's new "clean" state (so the guard stays quiet). */
+  const markSaved = (saved: Event) => {
+    const values = toFormValues(saved)
+    form.setInitialValues(values)
+    form.setValues(values)
+    form.resetDirty(values)
+    setDirty(false)
+  }
+
+  const showError = (error: unknown) => {
+    const onField = error instanceof ApiRequestError && error.status === 422 ? fieldError(error.message) : null
+    if (onField) form.setFieldError(onField.field, onField.message)
+    else setSaveError(error)
+  }
+
+  const submit = (values: FormValues) => {
+    setSaveError(null)
+    if (event === null) {
+      create.mutate(toCreateBody(values), {
+        onSuccess: (saved) => {
+          markSaved(saved)
+          notifications.show({ color: 'teal', title: 'Draft created', message: 'Only you can see it until you publish it.' })
+          onCreated(saved)
+        },
+        onError: showError,
+      })
+      return
+    }
+    const changes = toUpdateBody(event, values)
+    if (changes === null) {
+      notifications.show({ title: 'Nothing to save', message: 'No fields were changed.' })
+      return
+    }
+    update.mutate(changes, {
+      onSuccess: (saved) => {
+        markSaved(saved)
+        notifications.show({ color: 'teal', title: 'Changes saved', message: saved.title })
+      },
+      onError: showError,
     })
   }
 
   return (
-    <form onSubmit={form.onSubmit(() => notConnected(event ? 'Changes saved' : 'Draft created'))}>
+    <form onSubmit={form.onSubmit(submit)} noValidate>
+      <UnsavedChangesGuard isDirty={isDirty} />
       <Stack gap="lg">
         <Group justify="space-between">
           <Title order={2}>{event ? 'Edit event' : 'Create event'}</Title>
           <EventStatusBadge status={event?.status ?? 'DRAFT'} />
         </Group>
+
+        {saveError !== null && <SaveErrorAlert error={saveError} onReload={onReload} />}
 
         <TextInput
           label="Title"
@@ -96,20 +135,8 @@ export function EventForm({ event, onClose }: { event: Event | null; onClose: ()
           {...form.getInputProps('description')}
         />
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-          <TextInput
-            label="Venue name"
-            withAsterisk
-            maxLength={200}
-            key={form.key('venueName')}
-            {...form.getInputProps('venueName')}
-          />
-          <TextInput
-            label="City"
-            withAsterisk
-            maxLength={100}
-            key={form.key('city')}
-            {...form.getInputProps('city')}
-          />
+          <TextInput label="Venue name" withAsterisk maxLength={200} key={form.key('venueName')} {...form.getInputProps('venueName')} />
+          <TextInput label="City" withAsterisk maxLength={100} key={form.key('city')} {...form.getInputProps('city')} />
           <DateTimePicker
             label="Starts at (your local time)"
             withAsterisk
@@ -144,36 +171,23 @@ export function EventForm({ event, onClose }: { event: Event | null; onClose: ()
         )}
 
         <Group justify="flex-end" gap="sm">
-          <Button variant="default" onClick={onClose}>
-            Cancel
+          <Button variant="default" onClick={onClose} disabled={saving}>
+            {event ? 'Close' : 'Cancel'}
           </Button>
           {event?.status === 'DRAFT' && (
-            <Button variant="light" onClick={confirm.open}>
-              Publish…
-            </Button>
+            <Tooltip label="Save your changes first" disabled={!dirty}>
+              <Button variant="light" onClick={publishDialog.open} disabled={dirty || saving}>
+                Publish…
+              </Button>
+            </Tooltip>
           )}
-          <Button type="submit">{event ? 'Save changes' : 'Create draft'}</Button>
+          <Button type="submit" loading={saving}>
+            {event ? 'Save changes' : 'Create draft'}
+          </Button>
         </Group>
       </Stack>
 
-      <Modal opened={confirmOpen} onClose={confirm.close} title="Publish this event?" centered>
-        <Stack gap="md">
-          <Text>Attendees will be able to see it and, later, reserve places.</Text>
-          <Group justify="flex-end" gap="sm">
-            <Button variant="default" onClick={confirm.close}>
-              Cancel
-            </Button>
-            <Button
-              onClick={() => {
-                confirm.close()
-                notConnected('Event published')
-              }}
-            >
-              Publish event
-            </Button>
-          </Group>
-        </Stack>
-      </Modal>
+      {event?.status === 'DRAFT' && <PublishDialog event={event} opened={publishOpen} onClose={publishDialog.close} />}
     </form>
   )
 }

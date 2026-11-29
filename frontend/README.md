@@ -11,12 +11,12 @@ React + TypeScript single-page app built with Vite, Mantine, TanStack Query and 
 ## Status
 
 - [x] 5a: app shell, theme, split-view layout, routes, mosaic covers, typed Catalogue client;
-      pages use **sample data** (`src/features/events/fixtures.ts`) until 5c/5d
+      pages used sample data until 5c/5d (now only tests use `fixtures.ts`)
 - [x] 5b-1: public browsing + CORS on the API
 - [x] 5b-2: Cognito login page, OAuth settings, self sign-up; config from SSM
 - [x] 5b-3: sign-in in the app (hosted login page, PKCE), user menu, role-aware navigation
 - [x] 5c: browse + event details from the live API (Load more, date range, search over loaded events)
-- [ ] 5d: organiser console (create, edit, publish) on the live API
+- [x] 5d: organiser console (create, edit, publish) on the live API; not yet checked by hand in the browser
 - [ ] 5e: Unsplash cover photos (backend proxy, picker, attribution)
 
 ## Commands (PowerShell, from this folder)
@@ -39,13 +39,13 @@ npm run check:api    # fails if the generated types are out of date
 
 | Path | Purpose |
 |---|---|
-| `src/main.tsx` | Entry point: fonts, Mantine styles, router, providers |
+| `src/main.tsx` | Entry point: fonts, Mantine styles, data router (`createBrowserRouter`, needed for `useBlocker`), providers |
 | `src/app/` | `App.tsx` (routes), `Shell.tsx` (header, navigation), `AppProviders.tsx`, `theme.ts` |
 | `src/components/` | Shared UI: `SplitView` (list + detail pane), `MosaicCover`, `Logo` |
-| `src/features/events/` | Browse page (live API: `queries.ts`), event detail, status badge; `fixtures.ts` sample data (organiser console until 5d, and tests) |
+| `src/features/events/` | Browse page (live API: `queries.ts`), event detail, status badge; `fixtures.ts` test data |
 | `src/api/CatalogueProvider.tsx`, `context.ts` | The app's one Catalogue client (correlation ID + access token) and `useCatalogue()` |
-| `src/test/fakeCatalogue.ts` | In-memory fake of the public Catalogue routes, used through the real typed client |
-| `src/features/organiser/` | My events (table, filters, row actions) and the create/edit form |
+| `src/test/fakeCatalogue.ts` | In-memory fake of the Catalogue API (public + organiser routes, with its 409/422 rules), used through the real typed client; `failNextWith` simulates one API error |
+| `src/features/organiser/` | My events on the live API: `queries.ts` (load all pages, create/update/publish mutations that refresh caches), `formMapping.ts` (form ↔ API, diff-only PATCH, 422 → field), `EventForm`, `PublishDialog`, `SaveErrorAlert`, `UnsavedChangesGuard` |
 | `src/features/errors/` | 404 page |
 | `src/lib/` | `datetime.ts` (local time + zone), `mosaic.ts` (cover pattern) |
 | `src/api/catalogue.schema.ts` | **Generated** Catalogue API types; don't edit by hand |

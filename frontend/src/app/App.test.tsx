@@ -29,7 +29,7 @@ test('search filters the event list', async () => {
 
 test('organisers cannot edit cancelled events and can only publish drafts', async () => {
   renderAt(<App />, '/organiser/events', organiser())
-  const cancelled = screen.getByText('Spring Brass Matinee').closest('tr')!
+  const cancelled = (await screen.findByText('Spring Brass Matinee')).closest('tr')!
   expect(within(cancelled).queryByRole('button', { name: /Edit/ })).not.toBeInTheDocument()
   const published = screen.getByText('Summer Jazz Night').closest('tr')!
   expect(within(published).queryByRole('button', { name: /Publish/ })).not.toBeInTheDocument()
