@@ -33,7 +33,8 @@ export interface paths {
         };
         /**
          * List Events
-         * @description Upcoming published events, soonest first. Follow `nextToken` for more pages.
+         * @description Upcoming published events, soonest first, optionally only those starting by `to`
+         *     (inclusive). Follow `nextToken` for more pages.
          */
         get: operations["list_events_v1_events_get"];
         put?: never;
@@ -263,6 +264,7 @@ export interface operations {
                 limit?: number;
                 nextToken?: string | null;
                 from?: string | null;
+                to?: string | null;
             };
             header?: never;
             path?: never;

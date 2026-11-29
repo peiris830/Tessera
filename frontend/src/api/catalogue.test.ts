@@ -26,7 +26,9 @@ test('signed-in requests carry the access token; signed-out ones carry none', as
     return new Response('{"items":[],"nextToken":null}', { headers: { 'Content-Type': 'application/json' } })
   }
   let token: string | undefined = 'abc.def.ghi'
-  const client = createCatalogueClient('https://api.example.test', bearerToken(async () => token))
+  const client = createCatalogueClient('https://api.example.test', {
+    middleware: [bearerToken(async () => token)],
+  })
 
   await client.GET('/v1/events', { fetch: fetchStub })
   token = undefined

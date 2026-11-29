@@ -144,3 +144,57 @@ def test_list_rejects_naive_from_datetime(client):
     response = client.get("/v1/events", params={"from": "2030-01-01T00:00:00"})
 
     assert response.status_code == 422
+
+
+def test_list_to_limits_the_window_inclusively(client, repo):
+    for title, days in [("tomorrow", 1), ("in 6 days", 6), ("in 10 days", 10)]:
+        repo.create(make_event(title=title, starts_in=timedelta(days=days)))
+    week_end = make_event(starts_in=timedelta(days=7)).starts_at.isoformat().replace("+00:00", "Z")
+
+    body = client.get("/v1/events", params={"to": week_end}).json()
+
+    assert [e["title"] for e in body["items"]] == ["tomorrow", "in 6 days"]
+
+
+def test_list_with_to_paginates_inside_the_window(client, repo):
+    for i in range(5):
+        repo.create(make_event(title=f"e{i}", starts_in=timedelta(days=i + 1)))
+    to = make_event(starts_in=timedelta(days=3, hours=12)).starts_at.isoformat()
+
+    titles, params = [], {"limit": 2, "to": to}
+    for _ in range(5):
+        body = client.get("/v1/events", params=params).json()
+        titles += [e["title"] for e in body["items"]]
+        if not body["nextToken"]:
+            break
+        params = {"limit": 2, "to": to, "nextToken": body["nextToken"]}
+
+    assert titles == ["e0", "e1", "e2"]
+
+
+def test_list_rejects_token_reused_with_different_to(client, repo):
+    for i in range(3):
+        repo.create(make_event(starts_in=timedelta(days=i + 1)))
+    token = client.get("/v1/events", params={"limit": 1}).json()["nextToken"]
+
+    response = client.get("/v1/events", params={"nextToken": token, "to": "2999-01-01T00:00:00Z"})
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_NEXT_TOKEN"
+
+
+def test_list_rejects_to_before_from(client):
+    params = {"from": "2030-02-01T00:00:00Z", "to": "2030-01-01T00:00:00Z"}
+
+    response = client.get("/v1/events", params=params)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_list_with_to_in_the_past_is_empty(client, repo):
+    repo.create(make_event(starts_in=timedelta(days=1)))
+
+    body = client.get("/v1/events", params={"to": "2000-01-01T00:00:00Z"}).json()
+
+    assert body == {"items": [], "nextToken": None}

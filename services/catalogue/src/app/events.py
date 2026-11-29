@@ -44,22 +44,34 @@ def list_events(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     next_token: Annotated[str | None, Query(alias="nextToken", max_length=MAX_TOKEN_LENGTH)] = None,
     starts_from: Annotated[AwareDatetime | None, Query(alias="from")] = None,
+    starts_to: Annotated[AwareDatetime | None, Query(alias="to")] = None,
 ) -> EventPage:
-    """Upcoming published events, soonest first. Follow `nextToken` for more pages."""
+    """Upcoming published events, soonest first, optionally only those starting by `to`
+    (inclusive). Follow `nextToken` for more pages."""
+    if starts_from is not None and starts_to is not None and starts_to < starts_from:
+        raise APIError(422, "VALIDATION_ERROR", "'to' must not be before 'from'")
+    to_bound = to_iso(starts_to) if starts_to is not None else ""
     try:
         if next_token:
-            start_key, from_iso = decode_token(next_token)
-            if starts_from is not None and to_iso(starts_from) != from_iso:
-                raise InvalidPageTokenError("token belongs to a different 'from' value")
+            # The token pins page 2+ to page 1's exact window ("now" has moved on since).
+            start_key, scope = decode_token(next_token)
+            from_iso, _, token_to = scope.partition("|")
+            if (
+                starts_from is not None and to_iso(starts_from) != from_iso
+            ) or token_to != to_bound:
+                raise InvalidPageTokenError("token belongs to a different 'from'/'to' window")
         else:
             start_key, from_iso = None, to_iso(starts_from or datetime.now(UTC))
-        events, last_key = repo.list_published(from_iso, limit, start_key)
+            if to_bound and to_bound < from_iso:
+                return EventPage(items=[], next_token=None)  # window already over
+        events, last_key = repo.list_published(from_iso, limit, start_key, to_bound or None)
     except InvalidPageTokenError as exc:
         raise APIError(400, "INVALID_NEXT_TOKEN", "nextToken is invalid or expired") from exc
 
+    scope = f"{from_iso}|{to_bound}"
     return EventPage(
         items=[EventOut.from_event(e) for e in events],
-        next_token=encode_token(last_key, from_iso) if last_key else None,
+        next_token=encode_token(last_key, scope) if last_key else None,
     )
 
 

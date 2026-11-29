@@ -75,17 +75,27 @@ class EventRepository:
         return _from_item(item) if item else None
 
     def list_published(
-        self, starts_from: str, limit: int, start_key: dict[str, Any] | None = None
+        self,
+        starts_from: str,
+        limit: int,
+        start_key: dict[str, Any] | None = None,
+        starts_to: str | None = None,
     ) -> tuple[list[Event], dict[str, Any] | None]:
-        """Published events starting at or after `starts_from`, soonest first.
+        """Published events starting at or after `starts_from` (and, if given, at or before
+        `starts_to`), soonest first.
 
+        Both bounds are a key condition on the index's sort key, so DynamoDB reads only the
+        events in the window (no filtering after reading).
         Returns (events, last_key). last_key is None when there are no more pages
         (DynamoDB may occasionally return a key whose next page turns out empty).
         """
+        starts = Key("startsAt")
+        window = (
+            starts.gte(starts_from) if starts_to is None else starts.between(starts_from, starts_to)
+        )
         query: dict[str, Any] = {
             "IndexName": BY_STATUS_START,
-            "KeyConditionExpression": Key("status").eq(EventStatus.PUBLISHED.value)
-            & Key("startsAt").gte(starts_from),
+            "KeyConditionExpression": Key("status").eq(EventStatus.PUBLISHED.value) & window,
             "Limit": limit,
         }
         if start_key is not None:
@@ -94,6 +104,7 @@ class EventRepository:
                 fields={"eventId", "status", "startsAt"},
                 equals={"status": EventStatus.PUBLISHED.value},
                 min_starts_at=starts_from,
+                max_starts_at=starts_to,
             )
             query["ExclusiveStartKey"] = start_key
         return self._run_query(query)
@@ -192,6 +203,7 @@ def _validate_start_key(
     fields: set[str],
     equals: dict[str, str],
     min_starts_at: str | None = None,
+    max_starts_at: str | None = None,
 ) -> None:
     """A client-supplied start key must be exactly a key this query could have produced."""
     if (
@@ -199,6 +211,7 @@ def _validate_start_key(
         or not all(isinstance(v, str) for v in key.values())
         or any(key[name] != expected for name, expected in equals.items())
         or (min_starts_at is not None and key["startsAt"] < min_starts_at)
+        or (max_starts_at is not None and key["startsAt"] > max_starts_at)
     ):
         raise InvalidPageTokenError("start key does not match this query")
 

@@ -1,8 +1,11 @@
 import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router'
+import { CatalogueContext } from '../api/context'
 import { AppProviders } from '../app/AppProviders'
 import { type Role, type Session, SessionContext } from '../auth/session'
+import { SAMPLE_EVENTS } from '../features/events/fixtures'
+import { type FakeCatalogue, fakeCatalogue } from './fakeCatalogue'
 
 /** A session for tests: signed out unless `as` gives roles. Callbacks are spies. */
 export function fakeSession(as?: { email?: string; roles: Role[] }, status?: Session['status']): Session {
@@ -18,14 +21,24 @@ export function fakeSession(as?: { email?: string; roles: Role[] }, status?: Ses
 export const organiser = () => fakeSession({ email: 'organiser1@example.com', roles: ['organiser'] })
 export const attendee = () => fakeSession({ email: 'attendee1@example.com', roles: ['attendee'] })
 
-/** Render with the real providers, a session and an in-memory router starting at `route`. */
-export function renderAt(ui: ReactElement, route = '/', session: Session = fakeSession()) {
+/**
+ * Render with the real providers, a session, a fake Catalogue API (sample events by default)
+ * and an in-memory router starting at `route`.
+ */
+export function renderAt(
+  ui: ReactElement,
+  route = '/',
+  session: Session = fakeSession(),
+  catalogue: FakeCatalogue = fakeCatalogue(SAMPLE_EVENTS),
+) {
   const result = render(
     <MemoryRouter initialEntries={[route]}>
       <AppProviders env="test">
-        <SessionContext.Provider value={session}>{ui}</SessionContext.Provider>
+        <SessionContext.Provider value={session}>
+          <CatalogueContext.Provider value={catalogue.client}>{ui}</CatalogueContext.Provider>
+        </SessionContext.Provider>
       </AppProviders>
     </MemoryRouter>,
   )
-  return { ...result, session }
+  return { ...result, session, catalogue }
 }

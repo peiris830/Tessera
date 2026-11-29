@@ -26,8 +26,10 @@ paths:
       tags:
       - events
       summary: List Events
-      description: Upcoming published events, soonest first. Follow `nextToken` for
-        more pages.
+      description: 'Upcoming published events, soonest first, optionally only those
+        starting by `to`
+
+        (inclusive). Follow `nextToken` for more pages.'
       operationId: list_events_v1_events_get
       parameters:
       - name: limit
@@ -57,6 +59,15 @@ paths:
             format: date-time
           - type: 'null'
           title: From
+      - name: to
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: To
       responses:
         '200':
           description: Successful Response

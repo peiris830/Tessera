@@ -1,4 +1,4 @@
-# Tessera â€“ Cloud-Native Event Ticketing & Data Platform
+# Tessera – Cloud-Native Event Ticketing & Data Platform
 
 > *A tessera was the token shown to enter the theatre in ancient Rome.*
 > Tessera is a distributed ticketing platform on AWS: microservices for event browsing,
@@ -9,7 +9,7 @@
 - I'm building this to LEARN AWS, microservices, distributed systems and data engineering.
   I'm a CS graduate with Python, SQL and Azure experience, new to AWS.
 - Build step by step. Before writing a new piece, briefly explain the concept and the design
-  choice (1â€“3 short paragraphs), then implement it. Keep changes small enough to review.
+  choice (1–3 short paragraphs), then implement it. Keep changes small enough to review.
 - Explain AWS-specific things (IAM policies, SAM templates, DynamoDB condition expressions,
   Firehose, Glue, Athena) the first time they appear.
 - Stop and ask before anything that costs money or is hard to undo (deploying, creating
@@ -42,15 +42,15 @@ All role and ownership checks are enforced on the server.
 | Catalogue | events table | Events, venues, capacity definitions, search/browse |
 | Reservation | reservations table | Holds with expiry, confirmation, capacity counters, waitlist, cancellations |
 | Ticketing | tickets table | Ticket issuance (async), QR codes, transfer, entry validation |
-| Mock Payment | â€“ | Sandbox payments/refunds with configurable delay, failure, malformed responses |
-| Notifications | â€“ | Consumes events, sends (logged/simulated) attendee notifications |
-| Frontend | â€“ | Attendee portal, organiser console, staff scanner page |
+| Mock Payment | – | Sandbox payments/refunds with configurable delay, failure, malformed responses |
+| Notifications | – | Consumes events, sends (logged/simulated) attendee notifications |
+| Frontend | – | Attendee portal, organiser console, staff scanner page |
 No service reads another service's table. Communication is via REST APIs or events only.
 
 ## Phased roadmap
 
-### Phase 1 â€“ Core platform (MVP)
-- Browse event â†’ reserve â†’ pay (mock) â†’ ticket issued async via SQS â†’ validate at entry â†’
+### Phase 1 – Core platform (MVP)
+- Browse event → reserve → pay (mock) → ticket issued async via SQS → validate at entry →
   status updated in UI.
 - Cognito auth with groups `attendee`, `organiser`, `venue_staff`; 403 tests for other users'
   resources.
@@ -60,7 +60,7 @@ No service reads another service's table. Communication is via REST APIs or even
   correlation ID, one alarm, DynamoDB PITR backup/restore evidence.
 - Deployed with SAM; frontend on S3 + CloudFront.
 
-### Phase 2 â€“ Real ticketing behaviour
+### Phase 2 – Real ticketing behaviour
 - **Seat holds with expiry:** held for N minutes, auto-released (DynamoDB TTL + stream, or
   Step Functions).
 - **Waitlist with auto-promotion:** cancellation/expiry promotes the next waitlisted attendee.
@@ -68,18 +68,18 @@ No service reads another service's table. Communication is via REST APIs or even
 - **Ticket transfer** between attendees with ownership checks.
 - **QR-code tickets** + staff scanner page.
 
-### Phase 3 â€“ Data platform
+### Phase 3 – Data platform
 - All domain events published to **EventBridge** (`EventCreated`, `HoldPlaced`, `HoldExpired`,
   `ReservationConfirmed`, `ReservationCancelled`, `TicketIssued`, `TicketTransferred`,
   `TicketScanned`, `WaitlistPromoted`).
-- **Kinesis Data Firehose â†’ S3 data lake** (raw zone, partitioned by date, Parquet).
+- **Kinesis Data Firehose → S3 data lake** (raw zone, partitioned by date, Parquet).
 - **Glue Data Catalog + Athena** for SQL over the lake.
-- **dbt (dbt-athena)** models: staging â†’ marts. Metrics: sales per event, sell-through rate,
+- **dbt (dbt-athena)** models: staging → marts. Metrics: sales per event, sell-through rate,
   time-to-sell-out, hold-to-purchase conversion, no-show rate, waitlist conversion.
 - Data quality tests (dbt tests / Great Expectations).
 - Organiser analytics dashboard (Streamlit or Grafana).
 
-### Phase 4 â€“ Polish & optional extras
+### Phase 4 – Polish & optional extras
 - CI/CD with GitHub Actions (lint, test, deploy to dev stack).
 - Synthetic data generator simulating launch-day rushes (feeds load tests and the lake).
 - Load tests with k6 or Locust at 3+ increasing levels.
@@ -99,14 +99,14 @@ No service reads another service's table. Communication is via REST APIs or even
 | IaC | AWS SAM |
 | Observability | CloudWatch Logs (JSON), metrics, alarms; X-Ray optional |
 | Backup | DynamoDB point-in-time recovery |
-| Data lake | Firehose â†’ S3 (Parquet) â†’ Glue Catalog â†’ Athena â†’ dbt |
+| Data lake | Firehose → S3 (Parquet) → Glue Catalog → Athena → dbt |
 | Tests | pytest, moto, httpx; k6 or Locust |
 
 ## Key correctness patterns
 - **Capacity:** atomic `UpdateItem` with `ConditionExpression: held + confirmed < capacity`;
-  a failed condition â†’ `409 Conflict`.
+  a failed condition → `409 Conflict`.
 - **Ticket issuance idempotency:** `PutItem` with `attribute_not_exists(reservationId)`.
-- **Entry validation:** conditional update `status = ISSUED â†’ USED`; a second scan â†’ `409`.
+- **Entry validation:** conditional update `status = ISSUED → USED`; a second scan → `409`.
 - **Event envelope:** `{eventId, eventType, version, occurredAt, correlationId, data}`;
   consumers deduplicate on `eventId`.
 - **APIs:** versioned routes (`/v1/...`), consistent error body
@@ -159,18 +159,25 @@ README.md                overview, prerequisites, config variable names, deploy/
   direct visits show a sign-in or "Organisers only" panel; return to the original page after
   sign-in; roles for UI from the ID token's `cognito:groups` (server still enforces); user
   menu with email, role, colour-scheme toggle, sign out.
+- 5c (agreed): API gets optional `to` on `GET /v1/events` (key range on the by-status-start
+  index, bound into the page token like `from`); search box filters loaded events only
+  (no scans, no OpenSearch); "Load more" paging; seed data = realistic synthetic events
+  (`scripts/seed_events.py`: real cities, fictional venues/performers, genre templates,
+  evening/weekend times, drafts (a cancelled one once a cancel endpoint exists), deterministic, `--count`, `--delete`,
+  created through the real API as organiser1/2). Real event APIs rejected (terms, would
+  mislead visitors, synthetic-data rule).
 - Unsplash photos in 5e; organiser photo upload later.
 ## Current status
-- [x] Phase 1 â€“ Step 1: repo scaffold + architecture diagram (docs/architecture.md, ADR 0001)
-- [x] Open architecture questions resolved as ADRs 0002â€“0004
-- [x] Phase 1 â€“ Step 2aâ€“2c: Catalogue skeleton, data model + reads, auth + organiser endpoints
-- [x] Phase 1 â€“ Step 2d: Catalogue OpenAPI spec + SAM template (validated + built locally)
-- [x] Phase 1 â€“ Step 3: shared stack deployed (tessera-dev-shared, us-east-1, profile tessera-dev)
-- [x] Phase 1 â€“ Step 3b: synthetic test users (scripts/seed_users.py) + e2e token tests
-- [x] Phase 1 â€“ Step 4: Catalogue deployed (tessera-dev-catalogue) + e2e API smoke tests
-- [x] Phase 1 â€“ Step 4b: own artifacts bucket in shared stack, scripts/deploy.ps1 (deploy with
+- [x] Phase 1 – Step 1: repo scaffold + architecture diagram (docs/architecture.md, ADR 0001)
+- [x] Open architecture questions resolved as ADRs 0002–0004
+- [x] Phase 1 – Step 2a–2c: Catalogue skeleton, data model + reads, auth + organiser endpoints
+- [x] Phase 1 – Step 2d: Catalogue OpenAPI spec + SAM template (validated + built locally)
+- [x] Phase 1 – Step 3: shared stack deployed (tessera-dev-shared, us-east-1, profile tessera-dev)
+- [x] Phase 1 – Step 3b: synthetic test users (scripts/seed_users.py) + e2e token tests
+- [x] Phase 1 – Step 4: Catalogue deployed (tessera-dev-catalogue) + e2e API smoke tests
+- [x] Phase 1 – Step 4b: own artifacts bucket in shared stack, scripts/deploy.ps1 (deploy with
   `.\scripts\deploy.ps1 shared|catalogue`), quieter loggers, SAM-managed bucket removed
-- [ ] Phase 1 â€“ Step 5 (in progress): frontend
+- [ ] Phase 1 – Step 5 (in progress): frontend
   - [x] 5a: Mantine shell, split view, mosaic covers, sample data (4d12144)
   - [x] 5b-1 (deployed, 20 e2e pass): public `GET /v1/events` + `GET /v1/events/{id}`
     (Authorizer NONE; PUBLISHED/CANCELLED only, drafts 404 for everyone), new
@@ -189,7 +196,14 @@ README.md                overview, prerequisites, config variable names, deploy/
     OidcSessionProvider bridge, AuthCallbackPage, RequireOrganiser), AccountControls (Sign in
     + privacy popover / user menu), role-aware nav, `bearerToken` middleware (wired to pages
     in 5c/5d), tests use `renderAt(ui, route, organiser())` with Mantine `env="test"`
-  - [ ] 5c: live browse (public, no sign-in) Â· 5d: live organiser console
+  - [x] 5c (deployed, seeded: 22 published + 3 drafts; 26 e2e + 4 generator tests, 120
+    Catalogue tests, 51 Vitest tests; checked in the browser): API `to` param; Browse on the
+    live API (useInfiniteQuery + Load more, server-side date range, search over loaded events,
+    skeleton/empty/error with correlation ID, detail via `GET /v1/events/{id}` with list
+    placeholder, "Event not found"); CatalogueProvider (one client, bearer token); tests use
+    `fakeCatalogue` through the real typed client; `scripts/synthetic_events.py` +
+    `seed_events.py` (no cancelled event yet: the API has no cancel endpoint)
+  - [ ] 5d: live organiser console
   - [ ] 5e: Unsplash cover photos via organiser-only backend proxy (key in SSM SecureString,
     cover URL restricted to images.unsplash.com, attribution, mosaic fallback)
 - [ ] Later (after step 4): local dev environment: docker-compose with DynamoDB Local,
@@ -201,6 +215,8 @@ README.md                overview, prerequisites, config variable names, deploy/
 - [ ] Later (before sharing the hosted app): "delete my account" for self-registered users,
   privacy note shown before sign-up, cleanup of never-confirmed sign-ups, bot protection
   (Cognito threat protection needs the Plus tier: list costs or use a free alternative)
+- [ ] Later (user request, after the backend is stronger): visual polish pass on the frontend
+  (make it more visually appealing; revisit with design options first)
 - [ ] Later: IAM permissions boundary capping `tessera-*` roles the dev user creates
   (closes the inline-policy gap in the `tessera-deployer-iam` policy)
 - Note: venv uses `py -3.12` (PATH python is 3.10). SAM CLI, AWS CLI, Docker installed;

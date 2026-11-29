@@ -47,8 +47,8 @@ Phase 1 (core platform) is in progress. The scaffold and architecture docs are d
 [shared platform stack](infra/shared/) (Cognito with a hosted login page and self sign-up, EventBridge bus) and the
 [Catalogue](services/catalogue/) service are deployed to the dev environment and covered by
 end-to-end tests. Browsing events is public. The [frontend](frontend/) has its shell, theme and
-split-view layout, and signs people in with Cognito (pages still show sample data until they
-are connected to the live API). The other services are still to come.
+split-view layout, signs people in with Cognito and browses live events from the API (the
+organiser console still shows sample data until step 5d). The other services are still to come.
 
 ## Prerequisites
 
@@ -72,7 +72,8 @@ Each deploy shows a CloudFormation change set and waits for confirmation.
 py -3.12 -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -r requirements-dev.txt
 $env:AWS_PROFILE = "tessera-dev"          # after: aws login --profile tessera-dev
 python scripts/seed_users.py              # synthetic users (attendee1/2, organiser1/2, staff1 @example.com)
-pytest                                    # tests/e2e against the deployed dev environment
+python scripts/seed_events.py             # ~25 realistic synthetic events via the API (--replace, --delete)
+pytest                                    # tests/scripts (unit) + tests/e2e against the deployed dev environment
 python scripts/seed_users.py --delete     # remove the users and their password parameter
 ```
 

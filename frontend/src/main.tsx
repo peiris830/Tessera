@@ -12,6 +12,7 @@ import '@mantine/notifications/styles.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
+import { CatalogueProvider } from './api/CatalogueProvider'
 import App from './app/App'
 import { AppProviders } from './app/AppProviders'
 import { OidcSessionProvider } from './auth/OidcSessionProvider'
@@ -26,7 +27,9 @@ try {
       <BrowserRouter>
         <AppProviders>
           <OidcSessionProvider config={config}>
-            <App />
+            <CatalogueProvider baseUrl={config.catalogueApiUrl}>
+              <App />
+            </CatalogueProvider>
           </OidcSessionProvider>
         </AppProviders>
       </BrowserRouter>

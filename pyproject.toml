@@ -1,7 +1,7 @@
-# Repo-level tooling: scripts/ and tests/e2e/ (each service has its own pyproject.toml).
+# Repo-level tooling: scripts/, tests/scripts/ and tests/e2e/ (each service has its own pyproject.toml).
 
 [tool.pytest.ini_options]
-testpaths = ["tests/e2e"]
+testpaths = ["tests/scripts", "tests/e2e"] # scripts: unit tests (no AWS); e2e: deployed env
 pythonpath = ["scripts"]
 filterwarnings = ["error"]
 

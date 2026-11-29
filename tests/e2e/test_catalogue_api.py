@@ -207,3 +207,16 @@ def _browse_contains(http: httpx.Client, headers: dict[str, str], event_id: str)
             return False
         params["nextToken"] = body["nextToken"]
     return False
+
+
+def test_browse_window_with_to(http: httpx.Client):
+    past = http.get("/v1/events", params={"to": "2000-01-01T00:00:00Z"})
+    assert past.status_code == 200
+    assert past.json() == {"items": [], "nextToken": None}
+
+    week_end = (datetime.now(UTC) + timedelta(days=7)).isoformat()
+    week = http.get("/v1/events", params={"to": week_end, "limit": 100}).json()["items"]
+    assert all(e["startsAt"] <= week_end.replace("+00:00", "Z") for e in week)
+
+    backwards = {"from": "2030-02-01T00:00:00Z", "to": "2030-01-01T00:00:00Z"}
+    assert http.get("/v1/events", params=backwards).status_code == 422

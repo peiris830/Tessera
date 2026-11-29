@@ -15,7 +15,7 @@ React + TypeScript single-page app built with Vite, Mantine, TanStack Query and 
 - [x] 5b-1: public browsing + CORS on the API
 - [x] 5b-2: Cognito login page, OAuth settings, self sign-up; config from SSM
 - [x] 5b-3: sign-in in the app (hosted login page, PKCE), user menu, role-aware navigation
-- [ ] 5c: browse + event details from the live API
+- [x] 5c: browse + event details from the live API (Load more, date range, search over loaded events)
 - [ ] 5d: organiser console (create, edit, publish) on the live API
 - [ ] 5e: Unsplash cover photos (backend proxy, picker, attribution)
 
@@ -42,7 +42,9 @@ npm run check:api    # fails if the generated types are out of date
 | `src/main.tsx` | Entry point: fonts, Mantine styles, router, providers |
 | `src/app/` | `App.tsx` (routes), `Shell.tsx` (header, navigation), `AppProviders.tsx`, `theme.ts` |
 | `src/components/` | Shared UI: `SplitView` (list + detail pane), `MosaicCover`, `Logo` |
-| `src/features/events/` | Browse page, event detail, status badge, sample data |
+| `src/features/events/` | Browse page (live API: `queries.ts`), event detail, status badge; `fixtures.ts` sample data (organiser console until 5d, and tests) |
+| `src/api/CatalogueProvider.tsx`, `context.ts` | The app's one Catalogue client (correlation ID + access token) and `useCatalogue()` |
+| `src/test/fakeCatalogue.ts` | In-memory fake of the public Catalogue routes, used through the real typed client |
 | `src/features/organiser/` | My events (table, filters, row actions) and the create/edit form |
 | `src/features/errors/` | 404 page |
 | `src/lib/` | `datetime.ts` (local time + zone), `mosaic.ts` (cover pattern) |

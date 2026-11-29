@@ -6,21 +6,22 @@ import App from './App'
 test('the home page redirects to upcoming events with a useful placeholder pane', async () => {
   renderAt(<App />, '/')
   expect(await screen.findByRole('heading', { name: 'Upcoming events' })).toBeInTheDocument()
-  expect(screen.getByRole('heading', { name: /upcoming events$/, level: 2 })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: /upcoming events$/, level: 2 })).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Tessera home' })).toBeInTheDocument()
 })
 
 test('selecting an event shows its details in the split view', async () => {
   const user = userEvent.setup()
   renderAt(<App />, '/events')
-  await user.click(screen.getByRole('button', { name: /Summer Jazz Night/ }))
-  expect(screen.getByRole('heading', { name: 'Summer Jazz Night', level: 1 })).toBeInTheDocument()
+  await user.click(await screen.findByRole('button', { name: /Summer Jazz Night/ }))
+  expect(await screen.findByRole('heading', { name: 'Summer Jazz Night', level: 1 })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /Reserve/ })).toBeDisabled()
 })
 
 test('search filters the event list', async () => {
   const user = userEvent.setup()
   renderAt(<App />, '/events')
+  await screen.findByRole('button', { name: /String Quartet/ })
   await user.type(screen.getByLabelText('Search events'), 'quartet')
   expect(screen.getByRole('button', { name: /String Quartet/ })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Summer Jazz Night/ })).not.toBeInTheDocument()

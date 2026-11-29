@@ -842,3 +842,73 @@ return to the original page, roles for the UI from the ID token.
 The production build succeeds. **Manual check in the browser:** signing in as `organiser1` through
 the hosted login page works and returns to the organiser console. Self sign-up through the
 login page is still to be tried by hand.
+## Phase 1 – Step 5c: browse events from the live API
+
+**What:** the Browse page and event details use the deployed Catalogue API instead of sample
+data, and dev has realistic events to show.
+- **API:** `GET /v1/events` takes an optional `to` (inclusive). The page token now pins both
+  bounds; reusing it with a different window returns 400, and `to` before `from` returns 422.
+- **Browse:**
+  - pages of 20 with **Load more**, then "That's everything";
+  - **This week / This month** sent to the API as `to`;
+  - search over the loaded events, with a "Searching N loaded events" hint;
+  - skeleton rows while loading, empty and "no match" states with **Clear filters**;
+  - errors with **Retry** and the correlation ID as a reference.
+- **Details:** shown at once from the list's cached copy, then refreshed via
+  `GET /v1/events/{id}`; a shared link loads on its own; drafts or unknown IDs show
+  "Event not found".
+- **`CatalogueProvider`** gives the app one client that adds the correlation ID and, when
+  signed in, the access token.
+- **Seed data:** `scripts/synthetic_events.py` (generator) and `scripts/seed_events.py`
+  (creates events through the API as organiser1/organiser2; `--replace`, `--delete`).
+
+**Decisions (agreed before building):**
+- **Date range on the server:** filtering in the browser would be wrong with paging ("This
+  week" would only look at pages already loaded).
+- **Search over loaded events only:** DynamoDB can't do "contains this word" efficiently;
+  a scan reads (and bills) the whole table per search, and OpenSearch costs ~$25+/month.
+  The hint is honest about what's searched.
+- **Realistic synthetic data, not a real event API:** real feeds (Ticketmaster etc.) restrict
+  storing and redisplaying their data, real events on a mock ticketing site could mislead
+  visitors, and the data rule keeps test data synthetic. Real cities, fictional venues and
+  performers, genre-based titles, evening and weekend times, deterministic.
+
+**Concepts:**
+- **Key condition with BETWEEN:** a DynamoDB query may put one condition on the sort key
+  (`startsAt`); `BETWEEN from AND to` makes DynamoDB read only the events in the window,
+  unlike a filter, which reads first and discards afterwards (still billed).
+- **Cursor paging and its token:** `LastEvaluatedKey` → opaque `nextToken`. The token carries
+  the query's window, so page 2 runs the same query as page 1 even though "now" moved on.
+- **TanStack Query `useInfiniteQuery`:** each page's `nextToken` is the next page's parameter;
+  the cache keeps pages per filter, and retries once on server errors but not on 4xx.
+- **Placeholder data:** the detail query first shows the copy already in a loaded list, so
+  clicking feels instant, then replaces it with the fresh server copy.
+- **Testing through the real client:** tests swap only `fetch` for an in-memory fake API that
+  follows the real API's rules, so the typed client, error unwrapping and paging all run.
+
+**Problems hit:**
+- **`erasableSyntaxOnly`** (TypeScript setting from the Vite template) rejects constructor
+  parameter properties; `ApiRequestError` declares its fields explicitly.
+- **`useQuery` inferred the placeholder function as the data type**; an explicit
+  `useQuery<Event>` fixed it.
+- **The error-state test waited too briefly:** a 500 is retried once (about a second later)
+  before the error shows; the test allows for that.
+- **Unexpected change-set row `Modify CatalogueApi`** on a code-only deploy: the API
+  references `CatalogueFunction.Arn`, so CloudFormation marks it "may change"; nothing did.
+- **Garbled characters in CLAUDE.md** ("â€“" for "–") from an earlier encoding mix-up were
+  repaired; no other file was affected.
+- **No cancelled seed event:** the API has no cancel endpoint yet.
+
+**Cost:** about $0: one code deploy and ~50 API calls to seed.
+
+**Verified:**
+- **Catalogue:** 120 tests, including 5 new `to` tests (window, paging inside it, token reuse
+  with a different `to`, `to` before `from`, a window already over).
+- **Frontend:** 51 Vitest tests, including paging, `to` sent for This week, the search hint,
+  Clear filters, empty catalogue, error with reference and retry, shared link, "Event not
+  found", and the token sent or not by the app's client.
+- **Generator:** 4 unit tests (deterministic, valid API bodies, upcoming and spread out,
+  every genre).
+- **Against AWS:** 26 e2e tests, including `to`. Seeded: 22 published + 3 drafts; the public
+  API shows 22, and 6 in the next 7 days.
+- **Browser:** checked by hand. A visual polish pass is planned once the backend is stronger.

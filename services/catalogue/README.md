@@ -7,7 +7,7 @@
 | Method | Route | Who | Notes |
 |---|---|---|---|
 | GET | `/v1/health` | anyone | liveness check |
-| GET | `/v1/events` | anyone (no token) | upcoming published events, soonest first; `limit`, `from`, `nextToken` |
+| GET | `/v1/events` | anyone (no token) | upcoming published events, soonest first; `limit`, `from`, `to` (inclusive), `nextToken` |
 | GET | `/v1/events/{eventId}` | anyone (no token) | published/cancelled events only; drafts are `404` for everyone, owner included |
 | POST | `/v1/events` | organiser | creates a DRAFT owned by the caller; `201` + `Location` |
 | PATCH | `/v1/events/{eventId}` | owning organiser | partial update; capacity locked once published (`409 CAPACITY_LOCKED`) |
@@ -33,6 +33,7 @@ the change → `409`. Identity comes only from API Gateway's verified JWT claims
 - [x] 2d: OpenAPI spec (generated, drift-tested), SAM template (table, function, API, logs)
 - [x] 4: deployed to dev (`tessera-dev-catalogue`); e2e smoke tests in `tests/e2e/`
 - [x] 5b-1: public browsing, owner draft route, CORS for the frontend
+- [x] 5c: `to` date bound on browse (key range on `by-status-start`, pinned in the page token)
 
 ## Data model (`events` table)
 
