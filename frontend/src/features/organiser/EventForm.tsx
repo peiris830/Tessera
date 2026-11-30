@@ -5,6 +5,7 @@ import {
   NumberInput,
   SimpleGrid,
   Stack,
+  Text,
   Textarea,
   TextInput,
   Title,
@@ -14,11 +15,13 @@ import { DateTimePicker } from '@mantine/dates'
 import { useForm } from '@mantine/form'
 import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconLock } from '@tabler/icons-react'
+import { IconLock, IconPhoto, IconPhotoOff } from '@tabler/icons-react'
 import dayjs from 'dayjs'
 import { useCallback, useState } from 'react'
-import { ApiRequestError, type Event } from '../../api/catalogue'
+import { ApiRequestError, type Cover, type Event } from '../../api/catalogue'
+import { EventCover } from '../../components/EventCover'
 import { EventStatusBadge } from '../events/EventStatusBadge'
+import { CoverPicker } from './CoverPicker'
 import { fieldError, type FormValues, toCreateBody, toFormValues, toUpdateBody } from './formMapping'
 import { PublishDialog } from './PublishDialog'
 import { useCreateEvent, useUpdateEvent } from './queries'
@@ -44,6 +47,9 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
   const [publishOpen, publishDialog] = useDisclosure(false)
   const [dirty, setDirty] = useState(false)
   const [saveError, setSaveError] = useState<unknown>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  // The form is uncontrolled (no re-render per keystroke), so the cover preview keeps a copy.
+  const [cover, setCover] = useState<Cover | null>(event?.cover ?? null)
   const create = useCreateEvent()
   const update = useUpdateEvent(event?.eventId ?? '')
   const saving = create.isPending || update.isPending
@@ -51,7 +57,10 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
   const form = useForm<FormValues>({
     mode: 'uncontrolled',
     initialValues: toFormValues(event),
-    onValuesChange: () => setDirty(form.isDirty()),
+    onValuesChange: (values) => {
+      setDirty(form.isDirty())
+      setCover(values.cover)
+    },
     validate: {
       title: (v) => (v.trim() ? null : 'Title is required'),
       venueName: (v) => (v.trim() ? null : 'Venue name is required'),
@@ -76,6 +85,12 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
     const onField = error instanceof ApiRequestError && error.status === 422 ? fieldError(error.message) : null
     if (onField) form.setFieldError(onField.field, onField.message)
     else setSaveError(error)
+  }
+
+  const chooseCover = (picked: Cover | null) => {
+    form.setFieldValue('cover', picked)
+    form.clearFieldError('cover')
+    setPickerOpen(false)
   }
 
   const submit = (values: FormValues) => {
@@ -115,6 +130,44 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
         </Group>
 
         {saveError !== null && <SaveErrorAlert error={saveError} onReload={onReload} />}
+
+        {/* The cover as attendees will see it, with its controls on top. */}
+        <Stack gap={4}>
+          <div style={{ position: 'relative' }}>
+            <EventCover
+              eventId={event?.eventId ?? 'new-event'}
+              cover={cover}
+              cols={16}
+              rows={3}
+              width="100%"
+              height={cover ? 220 : 120}
+              imageWidth={900}
+              credit
+              describe
+            />
+            <Group gap="xs" style={{ position: 'absolute', left: 'var(--mantine-spacing-xs)', bottom: 'var(--mantine-spacing-xs)' }}>
+              <Button size="xs" variant="white" leftSection={<IconPhoto size={14} />} onClick={() => setPickerOpen(true)}>
+                {cover ? 'Change photo' : 'Choose photo'}
+              </Button>
+              {cover && (
+                <Button size="xs" variant="white" color="red" leftSection={<IconPhotoOff size={14} />} onClick={() => chooseCover(null)}>
+                  Remove photo
+                </Button>
+              )}
+            </Group>
+          </div>
+          {form.errors.cover ? (
+            <Text fz="xs" c="red">
+              {form.errors.cover}
+            </Text>
+          ) : (
+            !cover && (
+              <Text fz="xs" c="dimmed">
+                No photo: attendees see this generated mosaic.
+              </Text>
+            )
+          )}
+        </Stack>
 
         <TextInput
           label="Title"
@@ -188,6 +241,9 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
       </Stack>
 
       {event?.status === 'DRAFT' && <PublishDialog event={event} opened={publishOpen} onClose={publishDialog.close} />}
+      {pickerOpen && (
+        <CoverPicker initialQuery={form.getValues().title} onPick={chooseCover} onClose={() => setPickerOpen(false)} />
+      )}
     </form>
   )
 }

@@ -1043,3 +1043,66 @@ decrypt per cold start, and Unsplash demo mode is free.
   with a cover, and removing it.
 - **Frontend:** types regenerated; 72 Vitest tests and typecheck still pass (the UI comes in
   5e-2).
+
+## Phase 1 – Step 5e-2: Unsplash cover photos (frontend + seed)
+
+**What:** cover photos show everywhere an event shows, organisers can pick one, and seeded
+events have them.
+- `EventCover` replaces the mosaic in Browse (64 px thumbnails), the My events table (32 px)
+  and the event detail. The detail becomes a ~220 px photo banner with a
+  "Photo by … on Unsplash" credit pill; events without a photo keep the 120 px mosaic strip.
+- **Organiser form:** it starts with a cover preview and Choose / Change / Remove photo. The
+  picker (`CoverPicker`) is a large modal grid: it opens already searching the event title,
+  has Load more, and shows the selected photo's full credit. A picked photo is a normal
+  unsaved change: saved with Save changes / Create, and Publish waits for it.
+- **Seed:** `scripts/cover_photos.py` lists 4 curated photo IDs per genre. The seed script
+  gives every published event one (drafts keep mosaics). `--no-covers` turns this off, and if
+  Unsplash is unavailable it warns and carries on with mosaics.
+  `scripts/find_cover_photos.py` (one search per genre) is how the list was curated.
+
+**Why:**
+- **One `EventCover` component** with the mosaic as its fallback: no photo, a URL that isn't
+  on `images.unsplash.com`, and an image that fails to load all end in the same place, so no
+  page can show a broken image.
+- **Size-specific CDN URLs** (`w`, `h`, `fit=crop`, `auto=format`, `q=70`, at 2x for high-DPI
+  screens): a 64 px thumbnail downloads a few KB instead of a full-size photo. CDN loads
+  don't count against the 50-per-hour API limit.
+- **Search the title on open:** one cached API call usually lands on something relevant; the
+  organiser can change the words.
+- **Curated seed IDs** instead of searching at seed time: a reseed costs about 2 Unsplash calls
+  per published event (lookup + download ping, both done by our API), never a search, and the
+  results are deterministic.
+
+**Concepts:**
+- **Image fallback in React:** `onError` on the `<img>` remembers the failed URL in state and
+  renders the mosaic instead; a new URL gets a fresh try.
+- **Dominant colour placeholder:** Unsplash gives each photo's average colour; it fills the
+  box while the image loads, so the layout doesn't jump and the page doesn't flash white.
+- **Attribution links:** the photographer link is shown only if it really points at
+  `unsplash.com` (otherwise plain text), and both links carry the referral parameters
+  Unsplash's terms require.
+- **`useInfiniteQuery` for search:** pages of results under one cache key per query
+  (lower-cased), kept 10 minutes; `retry: false` so a rate-limit 503 isn't retried into more
+  rate limiting.
+
+**Problems hit:**
+- **"Found multiple elements: Changes saved":** Mantine notifications live in a global store,
+  so a toast from one test was still there in the next. Earlier tests happened not to look;
+  the new cover tests did. The shared test setup now clears notifications after each test.
+- **The Unsplash budget:** the e2e tests, curating and a reseed all share the 50-per-hour
+  allowance, so curating was one search per genre, and the seed script degrades to mosaics
+  instead of failing.
+
+**Cost:** $0 (Unsplash demo mode, images hotlinked from Unsplash's CDN).
+
+**Verified:**
+- **Frontend:** 88 Vitest tests (16 new): `EventCover` (mosaic fallback, CDN size
+  parameters, colour, load error, non-Unsplash URLs refused, credit links); form mapping
+  (only the photo ID is sent; on update only when changed, null to remove); the organiser
+  flow through the fake API (picker searches the title, preview with credit, save, remove,
+  create with a cover, the 503 message with the form still working); the detail banner.
+  Typecheck, lint and build are clean.
+- **Scripts:** 6 generator tests (every genre has valid photo IDs; covers vary without
+  changing the generated events); ruff clean.
+- **By hand:** reseeded the dev events with photos; checked Browse thumbnails, the detail
+  banner and credit, and the organiser picker in the browser.

@@ -185,6 +185,10 @@ README.md                overview, prerequisites, config variable names, deploy/
   Seed script sets covers by default from a committed per-genre photo-ID list (~2 Unsplash
   calls per published event, only when seeding; `--no-covers`; on rate limit keep mosaics +
   warn). Split: 5e-1 backend + deploy, 5e-2 frontend + seed.
+- 5e-2 (agreed): `EventCover` (photo via Unsplash CDN size params, dominant colour while
+  loading, mosaic if none or on error) everywhere covers show; detail hero = ~220px banner
+  with credit pill on it (mosaic events keep the 120px strip); form starts with a preview
+  banner + Choose/Remove photo; picker opens searching the title (1 call, cached), editable.
 ## Current status
 - [x] Phase 1 – Step 1: repo scaffold + architecture diagram (docs/architecture.md, ADR 0001)
 - [x] Open architecture questions resolved as ADRs 0002–0004
@@ -230,7 +234,7 @@ README.md                overview, prerequisites, config variable names, deploy/
     SaveErrorAlert (401 sign-in, conflict reload, reference), UnsavedChangesGuard
     (`useBlocker` + beforeunload; app now uses a data router: `createBrowserRouter`, tests
     `createMemoryRouter`); fakeCatalogue implements organiser routes and their 409/422 rules
-  - [ ] 5e: Unsplash cover photos via organiser-only backend proxy (key in SSM SecureString,
+  - [x] 5e: Unsplash cover photos via organiser-only backend proxy (key in SSM SecureString,
     cover URL restricted to images.unsplash.com, attribution, mosaic fallback)
     - [x] 5e-1 (deployed, key in SSM, 153 Catalogue tests, 32 e2e pass incl. real Unsplash): `app/unsplash.py` (stdlib urllib, 3 s timeout, host checks, 10-min
       search cache, download ping), `SsmKey` + `get_unsplash` in dependencies.py,
@@ -238,7 +242,12 @@ README.md                overview, prerequisites, config variable names, deploy/
       create/PATCH (null removes; REMOVE in DynamoDB), `cover` on EventOut, template env
       `UNSPLASH_ACCESS_KEY_PARAM` + `ssm:GetParameter` on that one parameter; frontend types
       regenerated
-    - [ ] 5e-2: picker modal, covers in lists/detail with credit + mosaic fallback, seed covers
+    - [x] 5e-2 (88 Vitest tests, 6 generator tests; reseeded with photos, checked in the
+      browser): `components/EventCover` (+ `CoverCredit`), `lib/unsplash.ts`,
+      `organiser/CoverPicker` + `useCoverSearch` (10-min cache, no retry), form cover banner
+      (`cover` form value → `coverPhotoId` diff), fake API cover routes, test setup clears
+      notifications; `scripts/cover_photos.py` (4 per genre, curated with
+      `scripts/find_cover_photos.py`), seed covers on published events, `--no-covers`
 - [ ] Later (after step 4): local dev environment: docker-compose with DynamoDB Local,
   AWS_ENDPOINT_URL, table bootstrap from template.yaml, local-only auth shortcut that refuses
   to start inside Lambda; e2e smoke tests runnable against local or AWS

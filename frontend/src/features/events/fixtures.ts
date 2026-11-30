@@ -2,7 +2,7 @@
  * Synthetic sample events for tests (served by src/test/fakeCatalogue.ts). The app itself
  * reads the Catalogue API; dev data comes from scripts/seed_events.py.
  */
-import type { Event } from '../../api/catalogue'
+import type { Cover, Event } from '../../api/catalogue'
 
 const inDays = (days: number, hour: number, minute = 0) => {
   const d = new Date()
@@ -10,6 +10,16 @@ const inDays = (days: number, hour: number, minute = 0) => {
   d.setUTCHours(hour, minute, 0, 0)
   return d.toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
+
+/** Synthetic Unsplash-shaped photos (the URLs are never fetched in tests). */
+export const SAMPLE_COVERS: Cover[] = Array.from({ length: 30 }, (_, i) => ({
+  photoId: `photo-${i + 1}`,
+  url: `https://images.unsplash.com/photo-test-${i + 1}?ixid=test`,
+  alt: `Synthetic stage photo ${i + 1}`,
+  color: '#405060',
+  photographerName: `Photographer ${i + 1}`,
+  photographerUrl: `https://unsplash.com/@photographer${i + 1}?utm_source=tessera&utm_medium=referral`,
+}))
 
 export const SAMPLE_EVENTS: Event[] = [
   {

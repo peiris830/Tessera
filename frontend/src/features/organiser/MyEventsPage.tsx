@@ -17,7 +17,7 @@ import { IconAlertTriangle, IconEdit, IconPlus, IconSearch, IconSend, IconSparkl
 import { useMemo, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import type { Event } from '../../api/catalogue'
-import { MosaicCover } from '../../components/MosaicCover'
+import { EventCover } from '../../components/EventCover'
 import { SplitView } from '../../components/SplitView'
 import { formatEventDateShort } from '../../lib/datetime'
 import { EventDetail } from '../events/EventDetail'
@@ -129,8 +129,9 @@ export function MyEventsPage() {
             >
               <Table.Td>
                 <Group gap="sm" wrap="nowrap">
-                  <MosaicCover
-                    seed={e.eventId}
+                  <EventCover
+                    eventId={e.eventId}
+                    cover={e.cover}
                     cols={3}
                     rows={3}
                     width={32}

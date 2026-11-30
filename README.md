@@ -72,13 +72,16 @@ Each deploy shows a CloudFormation change set and waits for confirmation.
 py -3.12 -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -r requirements-dev.txt
 $env:AWS_PROFILE = "tessera-dev"          # after: aws login --profile tessera-dev
 python scripts/seed_users.py              # synthetic users (attendee1/2, organiser1/2, staff1 @example.com)
-python scripts/seed_events.py             # ~25 realistic synthetic events via the API (--replace, --delete)
+python scripts/seed_events.py             # ~25 realistic synthetic events via the API, Unsplash covers
+                                          # on published ones (--replace, --delete, --no-covers)
 pytest                                    # tests/scripts (unit) + tests/e2e against the deployed dev environment
 python scripts/seed_users.py --delete     # remove the users and their password parameter
 ```
 
 The test users' password is random and stored only in SSM Parameter Store
-(`/tessera/dev/test-users/password`, SecureString).
+(`/tessera/dev/test-users/password`, SecureString). The Unsplash access key for cover photos
+is also a SecureString (`/tessera/dev/unsplash/access-key`), created by hand: see
+[services/catalogue/README.md](services/catalogue/README.md).
 
 ## Data & secrets policy
 

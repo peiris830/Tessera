@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import type { Event } from '../../api/catalogue'
+import type { Cover, Event } from '../../api/catalogue'
 import { fieldError, toCreateBody, toFormValues, toUpdateBody } from './formMapping'
 
 const draft: Event = {
@@ -22,6 +22,32 @@ test('form values round-trip to an API body with an exact UTC instant', () => {
     startsAt: '2027-07-12T18:30:00.000Z',
     capacity: 120,
   })
+})
+
+const photo = (photoId: string): Cover => ({
+  photoId,
+  url: `https://images.unsplash.com/${photoId}`,
+  alt: '',
+  color: '#000000',
+  photographerName: 'P',
+  photographerUrl: 'https://unsplash.com/@p',
+})
+
+test('a chosen cover is sent as its photo ID only', () => {
+  const body = toCreateBody({ ...toFormValues(draft), cover: photo('abc') })
+
+  expect(body.coverPhotoId).toBe('abc')
+  expect(body).not.toHaveProperty('cover')
+  expect(toCreateBody(toFormValues(draft))).not.toHaveProperty('coverPhotoId')
+})
+
+test('cover changes are sent as coverPhotoId; removing sends null; unchanged sends nothing', () => {
+  const withCover = { ...draft, cover: photo('abc') }
+
+  expect(toUpdateBody(draft, { ...toFormValues(draft), cover: photo('abc') })).toEqual({ coverPhotoId: 'abc' })
+  expect(toUpdateBody(withCover, { ...toFormValues(withCover), cover: photo('def') })).toEqual({ coverPhotoId: 'def' })
+  expect(toUpdateBody(withCover, { ...toFormValues(withCover), cover: null })).toEqual({ coverPhotoId: null })
+  expect(toUpdateBody(withCover, toFormValues(withCover))).toBeNull()
 })
 
 test('an unchanged form produces no update at all', () => {
@@ -56,6 +82,7 @@ test.each([
   ['body.venue.city: String should have at least 1 character', 'city', 'String should have at least 1 character'],
   ['body.startsAt: Value error, must be in the future', 'startsAt', 'Must be in the future'],
   ['body.capacity: Input should be greater than 0', 'capacity', 'Input should be greater than 0'],
+  ['body.coverPhotoId: Unsplash has no photo with this ID', 'cover', 'Unsplash has no photo with this ID'],
 ])('the API validation message "%s" lands on its field', (message, field, text) => {
   expect(fieldError(message)).toEqual({ field, message: text })
 })

@@ -1,0 +1,63 @@
+.thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border-radius: var(--mantine-radius-sm);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  transition: outline-color 100ms ease-out;
+}
+
+.thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.thumb:hover,
+.thumb:focus-visible {
+  outline-color: var(--mantine-color-default-border);
+}
+
+.thumb[data-selected] {
+  outline-color: var(--mantine-primary-color-filled);
+}
+
+/* Photographer's name, shown on hover/focus/selection (full credit appears below the grid). */
+.byline {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 16px 6px 4px;
+  font-size: var(--mantine-font-size-xs);
+  color: #fff;
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.65));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+
+.thumb:hover .byline,
+.thumb:focus-visible .byline,
+.thumb[data-selected] .byline {
+  opacity: 1;
+}
+
+.check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--mantine-primary-color-filled);
+}
+
+@media (hover: none) {
+  .byline {
+    opacity: 1;
+  }
+}

@@ -15,7 +15,7 @@ import { IconAlertTriangle, IconCalendarEvent, IconChevronRight, IconSearch } fr
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { ApiRequestError, type Event } from '../../api/catalogue'
-import { MosaicCover } from '../../components/MosaicCover'
+import { EventCover } from '../../components/EventCover'
 import { SplitView } from '../../components/SplitView'
 import { formatEventDateShort, formatEventDateTime } from '../../lib/datetime'
 import classes from './BrowseEventsPage.module.css'
@@ -172,7 +172,7 @@ function EventListItem({ event, selected, onSelect }: { event: Event; selected: 
       aria-current={selected ? 'true' : undefined}
     >
       <Group gap="md" wrap="nowrap">
-        <MosaicCover seed={event.eventId} cols={4} rows={4} width={64} height={64} muted={event.status === 'CANCELLED'} />
+        <EventCover eventId={event.eventId} cover={event.cover} cols={4} rows={4} width={64} height={64} muted={event.status === 'CANCELLED'} />
         <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
           <Text ff="monospace" fz="xs" c="aegean.6">
             {formatEventDateShort(event.startsAt)}

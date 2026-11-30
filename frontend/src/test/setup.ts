@@ -1,5 +1,10 @@
 // Adds DOM matchers such as expect(element).toBeInTheDocument() to Vitest.
 import '@testing-library/jest-dom/vitest'
+import { notifications } from '@mantine/notifications'
+
+// Mantine keeps notifications in a module-level store; without this, a toast from one test
+// (e.g. "Changes saved") is still on screen in the next.
+afterEach(() => notifications.clean())
 
 // jsdom lacks a few browser APIs that Mantine uses (media queries, element resizing).
 Object.defineProperty(window, 'matchMedia', {

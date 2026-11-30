@@ -4,10 +4,16 @@
     python scripts/seed_events.py              # ~25 events by organiser1/organiser2
     python scripts/seed_events.py --replace    # remove their events first, then seed again
     python scripts/seed_events.py --delete     # remove all events of the synthetic organisers
+    python scripts/seed_events.py --replace --no-covers   # keep the generated mosaic covers
 
 Events are created and published through the API (so validation and ownership run exactly as
 for a real organiser); a few stay drafts. The API has no delete endpoint, so removal deletes
 the organisers' items from the dev table directly. Needs the users from seed_users.py.
+
+Published events get an Unsplash cover photo (from cover_photos.py). Each costs about 2 of the
+app's 50 hourly Unsplash API calls (photo lookup + download ping), only while seeding: showing
+the photos later uses Unsplash's image CDN, not the API. If Unsplash refuses (hourly limit,
+outage), the remaining events are created without a cover and the script says so.
 """
 
 import argparse
@@ -43,6 +49,9 @@ def main() -> int:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--replace", action="store_true", help="delete existing events first")
     action.add_argument("--delete", action="store_true", help="only delete existing events")
+    parser.add_argument(
+        "--no-covers", action="store_true", help="no Unsplash photos (saves the hourly allowance)"
+    )
     args = parser.parse_args()
 
     session = boto3.Session()
@@ -80,18 +89,38 @@ def main() -> int:
         if args.delete:
             return 0
 
-        published = drafts = 0
+        published = drafts = with_cover = 0
+        covers = not args.no_covers
         for i, body in enumerate(generate_events(args.count, args.seed)):
             owner = headers[ORGANISERS[i % len(ORGANISERS)]]
+            is_draft = i % DRAFT_EVERY == DRAFT_EVERY - 1
+            photo_id = body.pop("coverPhotoId")
+            if covers and not is_draft:  # drafts keep mosaics: saves Unsplash calls
+                body["coverPhotoId"] = photo_id
             created = http.post("/v1/events", json=body, headers=owner)
+            if "coverPhotoId" in body and created.status_code in (422, 503):
+                # 503: Unsplash unavailable (likely the hourly limit) -> stop asking for covers.
+                # 422: that photo was removed from Unsplash -> just skip this one.
+                if created.status_code == 503:
+                    covers = False
+                    print("Unsplash unavailable (hourly limit?): the remaining events get the "
+                          "generated mosaic cover.", file=sys.stderr)  # fmt: skip
+                else:
+                    print(f"Photo {photo_id} not found on Unsplash; using the mosaic for "
+                          f"{body['title']!r}.", file=sys.stderr)  # fmt: skip
+                del body["coverPhotoId"]
+                created = http.post("/v1/events", json=body, headers=owner)
             created.raise_for_status()
-            if i % DRAFT_EVERY == DRAFT_EVERY - 1:
+            with_cover += created.json().get("cover") is not None
+            if is_draft:
                 drafts += 1
                 continue
             event_id = created.json()["eventId"]
             http.post(f"/v1/events/{event_id}/publish", headers=owner).raise_for_status()
             published += 1
-        print(f"Created {published} published and {drafts} draft events.")
+        print(
+            f"Created {published} published and {drafts} draft events ({with_cover} with photos)."
+        )
     return 0
 
 

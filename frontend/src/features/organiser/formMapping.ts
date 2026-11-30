@@ -2,7 +2,7 @@
  * Converting between the event form and the Catalogue API (pure functions, unit-tested).
  */
 import dayjs from 'dayjs'
-import type { Event, EventCreate, EventUpdate } from '../../api/catalogue'
+import type { Cover, Event, EventCreate, EventUpdate } from '../../api/catalogue'
 
 export interface FormValues {
   title: string
@@ -12,6 +12,8 @@ export interface FormValues {
   /** Local date-time as the date picker gives it ("YYYY-MM-DD HH:mm:ss"), or null. */
   startsAt: string | null
   capacity: number | string
+  /** The chosen Unsplash photo (kept whole for the preview); only its ID is sent. */
+  cover: Cover | null
 }
 
 export function toFormValues(event: Event | null): FormValues {
@@ -22,6 +24,7 @@ export function toFormValues(event: Event | null): FormValues {
     city: event?.venue.city ?? '',
     startsAt: event ? dayjs(event.startsAt).format('YYYY-MM-DD HH:mm:ss') : null,
     capacity: event?.capacity ?? '',
+    cover: event?.cover ?? null,
   }
 }
 
@@ -35,6 +38,7 @@ export function toCreateBody(values: FormValues): EventCreate {
     venue: { name: values.venueName.trim(), city: values.city.trim() },
     startsAt: toInstant(values.startsAt!),
     capacity: Number(values.capacity),
+    ...(values.cover && { coverPhotoId: values.cover.photoId }),
   }
 }
 
@@ -55,6 +59,8 @@ export function toUpdateBody(original: Event, values: FormValues): EventUpdate |
   if (original.status !== 'PUBLISHED' && next.capacity !== original.capacity) {
     body.capacity = next.capacity // locked once published (the API would answer 409)
   }
+  const photoId = values.cover?.photoId ?? null
+  if (photoId !== (original.cover?.photoId ?? null)) body.coverPhotoId = photoId // null removes it
   return Object.keys(body).length > 0 ? body : null
 }
 
@@ -67,6 +73,7 @@ const FIELD_BY_API_PATH: Record<string, keyof FormValues> = {
   startsAt: 'startsAt',
   starts_at: 'startsAt',
   capacity: 'capacity',
+  coverPhotoId: 'cover',
 }
 
 /**

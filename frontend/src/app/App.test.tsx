@@ -1,5 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SAMPLE_COVERS, SAMPLE_EVENTS } from '../features/events/fixtures'
+import { fakeCatalogue } from '../test/fakeCatalogue'
 import { organiser, renderAt } from '../test/render'
 import App from './App'
 
@@ -16,6 +18,15 @@ test('selecting an event shows its details in the split view', async () => {
   await user.click(await screen.findByRole('button', { name: /Summer Jazz Night/ }))
   expect(await screen.findByRole('heading', { name: 'Summer Jazz Night', level: 1 })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /Reserve/ })).toBeDisabled()
+})
+
+test('an event with a cover photo shows it as a banner with the photographer credit', async () => {
+  const events = SAMPLE_EVENTS.map((e) => (e.eventId === 'sample-1' ? { ...e, cover: SAMPLE_COVERS[0]! } : e))
+  renderAt(<App />, '/events/sample-1', undefined, fakeCatalogue(events))
+
+  expect(await screen.findByRole('img', { name: 'Synthetic stage photo 1' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Photographer 1' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Unsplash' })).toBeInTheDocument()
 })
 
 test('search filters the event list', async () => {

@@ -2,7 +2,7 @@ import { Alert, Button, Group, Stack, Text, ThemeIcon, Title } from '@mantine/co
 import { IconCalendar, IconMapPin, IconTicket, IconUsers } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
 import type { Event } from '../../api/catalogue'
-import { MosaicCover } from '../../components/MosaicCover'
+import { EventCover } from '../../components/EventCover'
 import { formatEventDateTime } from '../../lib/datetime'
 import { EventStatusBadge } from './EventStatusBadge'
 
@@ -26,12 +26,18 @@ function Fact({ icon, label, children }: { icon: ReactNode; label: string; child
 export function EventDetail({ event }: { event: Event }) {
   return (
     <Stack gap="lg">
-      <MosaicCover
-        seed={event.eventId}
+      {/* A photo gets a taller banner with its credit on it; the mosaic stays a strip. */}
+      <EventCover
+        eventId={event.eventId}
+        cover={event.cover}
         cols={16}
         rows={3}
-        height={120}
+        width="100%"
+        height={event.cover ? 220 : 120}
+        imageWidth={900}
         muted={event.status === 'CANCELLED'}
+        credit
+        describe
       />
       <Stack gap="xs">
         <div>

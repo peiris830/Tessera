@@ -12,6 +12,8 @@ export type Event = components['schemas']['EventOut']
 export type EventCreate = components['schemas']['EventCreate']
 export type EventUpdate = components['schemas']['EventUpdate']
 export type EventPage = components['schemas']['EventPage']
+export type Cover = components['schemas']['Cover']
+export type CoverSearchPage = components['schemas']['CoverSearchPage']
 export type ApiError = components['schemas']['ErrorResponse']['error']
 
 /** Adds a fresh X-Correlation-Id to every request, so its log lines can be found later. */

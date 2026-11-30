@@ -5,8 +5,8 @@
  * filters and search are exact. Writes wait for the server; on success the organiser list,
  * the public Browse lists and the event's own cache entry are refreshed.
  */
-import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type Event, type EventCreate, type EventUpdate, unwrap } from '../../api/catalogue'
+import { type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { type CoverSearchPage, type Event, type EventCreate, type EventUpdate, unwrap } from '../../api/catalogue'
 import { useCatalogue } from '../../api/context'
 import { retryUnlessClientError } from '../events/queries'
 
@@ -81,5 +81,29 @@ export function usePublishEvent(eventId: string) {
     mutationFn: () =>
       unwrap(client.POST('/v1/events/{event_id}/publish', { params: { path: { event_id: eventId } } })),
     onSuccess: (saved) => applySaved(queryClient, saved),
+  })
+}
+
+const COVER_SEARCH_MAX_PAGE = 50 // the API's limit
+const TEN_MINUTES = 10 * 60 * 1000
+
+/**
+ * Unsplash photos for the cover picker, via the Catalogue API's organiser-only proxy.
+ * Unsplash allows the app only 50 requests an hour, so results are kept for 10 minutes (like
+ * the server's cache) and failures aren't retried: a 503 usually means the limit is used up.
+ */
+export function useCoverSearch(query: string) {
+  const client = useCatalogue()
+  return useInfiniteQuery({
+    queryKey: ['cover-photos', query.toLowerCase()],
+    queryFn: ({ pageParam, signal }): Promise<CoverSearchPage> =>
+      unwrap(client.GET('/v1/cover-photos', { params: { query: { query, page: pageParam } }, signal })),
+    initialPageParam: 1,
+    getNextPageParam: (last) =>
+      last.page < Math.min(last.totalPages, COVER_SEARCH_MAX_PAGE) ? last.page + 1 : undefined,
+    enabled: query.length > 0,
+    staleTime: TEN_MINUTES,
+    gcTime: TEN_MINUTES,
+    retry: false,
   })
 }
