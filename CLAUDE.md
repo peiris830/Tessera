@@ -119,6 +119,7 @@ No service reads another service's table. Communication is via REST APIs or even
 ```
 /docs                    architecture diagrams, ADRs, test evidence
 /infra/shared            shared SAM stack (Cognito, EventBridge bus), outputs via SSM (ADR 0002)
+/infra/frontend          S3 + CloudFront hosting for /frontend
 /services/catalogue      src/app/ (packaged; SAM CodeUri: src/), src/requirements.txt, tests/,
                          scripts/, openapi.yaml (generated), template.yaml
 /services/reservation
@@ -189,6 +190,15 @@ README.md                overview, prerequisites, config variable names, deploy/
   loading, mosaic if none or on error) everywhere covers show; detail hero = ~220px banner
   with credit pill on it (mosaic events keep the 120px strip); form starts with a preview
   banner + Choose/Remove photo; picker opens searching the title (1 call, cached), editable.
+- 5f (agreed): frontend hosting in its own stack `infra/frontend` (`tessera-<env>-frontend`):
+  private S3 bucket + CloudFront Origin Access Control, default `*.cloudfront.net` domain,
+  CloudFront Function rewrites extensionless paths to `/index.html` (no error-page rule),
+  hashed `assets/*` cached 1 year, `index.html` no-cache (no invalidations), managed
+  SecurityHeadersPolicy (CSP later), PriceClass_100, no access logs. Stack writes
+  `/tessera/<env>/frontend/url`; `deploy.ps1` passes localhost + that URL as Cognito
+  callback/logout URLs (shared) and CORS origins (catalogue). `deploy.ps1 frontend` = stack
+  deploy + `.env.local` + build + `s3 sync`. Hosted URL not shared until the "before sharing"
+  items are done. Split: 5f-1 code + tests, 5f-2 deploy + browser check.
 ## Current status
 - [x] Phase 1 – Step 1: repo scaffold + architecture diagram (docs/architecture.md, ADR 0001)
 - [x] Open architecture questions resolved as ADRs 0002–0004
@@ -248,6 +258,11 @@ README.md                overview, prerequisites, config variable names, deploy/
       (`cover` form value → `coverPhotoId` diff), fake API cover routes, test setup clears
       notifications; `scripts/cover_photos.py` (4 per genre, curated with
       `scripts/find_cover_photos.py`), seed covers on published events, `--no-covers`
+  - [ ] 5f: host the frontend on S3 + CloudFront
+    - [x] 5f-1 (22 stack tests incl. the CloudFront Function run in Node, cfn-lint clean): `infra/frontend` stack, `deploy.ps1 frontend` (build + upload with
+      explicit content types and cache headers), URL wired into Cognito callbacks and Catalogue CORS
+    - [ ] 5f-2 (in progress): deploy, redeploy shared + catalogue, browser check on the hosted URL (incl.
+      the pending 5d checks)
 - [ ] Later (after step 4): local dev environment: docker-compose with DynamoDB Local,
   AWS_ENDPOINT_URL, table bootstrap from template.yaml, local-only auth shortcut that refuses
   to start inside Lambda; e2e smoke tests runnable against local or AWS

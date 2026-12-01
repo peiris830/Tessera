@@ -2,7 +2,7 @@
 
 React + TypeScript single-page app built with Vite, Mantine, TanStack Query and React Router
 ([ADR 0005](../docs/adr/0005-frontend-react-typescript-vite.md)). Look and feel:
-[docs/design/ui-style.md](../docs/design/ui-style.md). Hosted later on S3 + CloudFront.
+[docs/design/ui-style.md](../docs/design/ui-style.md). Hosted on S3 + CloudFront ([infra/frontend](../infra/frontend/)).
 
 - **Attendee portal:** browse events, reserve, pay (mock), view tickets.
 - **Organiser console:** create and manage own events, view analytics (Phase 3).
@@ -18,6 +18,7 @@ React + TypeScript single-page app built with Vite, Mantine, TanStack Query and 
 - [x] 5c: browse + event details from the live API (Load more, date range, search over loaded events)
 - [x] 5d: organiser console (create, edit, publish) on the live API; not yet checked by hand in the browser
 - [x] 5e: Unsplash cover photos: backend proxy (5e-1); `EventCover` everywhere, picker modal, credit (5e-2)
+- [ ] 5f: hosting on S3 + CloudFront (stack + deploy script done; first deploy pending)
 
 ## Commands (PowerShell, from this folder)
 
@@ -34,6 +35,9 @@ npm run build        # static site in dist/
 npm run gen:api      # regenerate src/api/catalogue.schema.ts after the Catalogue API changes
 npm run check:api    # fails if the generated types are out of date
 ```
+
+Deploy the hosted site from the repo root with `.\scripts\deploy.ps1 frontend` (builds and
+uploads `dist/`; see [infra/frontend](../infra/frontend/)).
 
 ## Layout
 

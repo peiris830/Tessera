@@ -1,0 +1,208 @@
+# Tessera frontend hosting: the React SPA's files in a private S3 bucket, served over HTTPS
+# by CloudFront (AWS's content delivery network).
+#
+#   - S3 bucket: private; only this CloudFront distribution may read it (Origin Access Control)
+#   - CloudFront Function: sends app routes like /events/<id> to index.html
+#   - CloudFront distribution: HTTPS on the default *.cloudfront.net domain, caching, security headers
+#   - SSM parameters: the site URL (Cognito callbacks + Catalogue CORS, via scripts/deploy.ps1)
+#     and the bucket name (where scripts/deploy.ps1 uploads the build)
+#
+# Deployed as tessera-<env>-frontend after the shared and catalogue stacks. Plain CloudFormation
+# (no Lambda code), deployed with `sam deploy` like the other stacks; no IAM roles, so no
+# CAPABILITY_IAM. Upload the app with `.\scripts\deploy.ps1 frontend`.
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Tessera frontend hosting - private S3 bucket behind CloudFront (OAC, SPA routing, security headers), SSM parameters.
+
+Parameters:
+  Env:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: Deployment environment; used in resource names and SSM paths.
+
+Resources:
+  # ---------------------------------------------------------------- files
+  # Holds the output of `npm run build` (frontend/dist). Never public: visitors only reach it
+  # through CloudFront, which signs its requests (see SiteOriginAccessControl).
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    # Only build output lives here, recreated by every deploy. CloudFormation can't delete a
+    # non-empty bucket, so teardown empties it first (see infra/frontend/README.md).
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      BucketName: !Sub tessera-${Env}-frontend-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration: # OAC needs no public access at all
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption: # SSE-S3 (free); CloudFront reads it transparently
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      Tags:
+        - Key: project
+          Value: tessera
+        - Key: service
+          Value: frontend
+        - Key: env
+          Value: !Ref Env
+
+  # Resource-based policy on the bucket. The CloudFront service may read objects, but only on
+  # behalf of OUR distribution (AWS:SourceArn): without that condition, any CloudFront
+  # distribution in any account could point at this bucket (the "confused deputy" problem).
+  # No s3:ListBucket, so a missing file is a 403, not a listing of the bucket.
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${SiteBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt SiteBucket.Arn
+              - !Sub ${SiteBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ---------------------------------------------------------------- delivery
+  # Origin Access Control: CloudFront signs every request to S3 with SigV4 (AWS's request
+  # signing), so the bucket policy above can tell our distribution apart from everyone else.
+  # Replaces the older Origin Access Identity (OAI).
+  SiteOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub tessera-${Env}-frontend
+        Description: CloudFront reads the Tessera frontend bucket
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # A CloudFront Function is a few lines of JavaScript that run at the edge on every request
+  # (sub-millisecond; 2M invocations/month free). The app uses client-side routing, so
+  # /events/<id> or /organiser/events is not a file in the bucket: anything whose last path
+  # segment has no file extension gets index.html, and React Router shows the right page.
+  # Real files (/assets/index-<hash>.js, /favicon.svg) pass through unchanged.
+  # Tested in infra/frontend/tests/test_spa_rewrite.py (runs this code in Node).
+  SpaRewriteFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub tessera-${Env}-spa-rewrite
+      AutoPublish: true # publish to the LIVE stage on every deploy (otherwise it stays in DEVELOPMENT)
+      FunctionConfig:
+        Comment: Serve index.html for single-page app routes
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var request = event.request;
+          var lastSegment = request.uri.split('/').pop();
+          if (lastSegment.indexOf('.') === -1) {
+            request.uri = '/index.html';
+          }
+          return request;
+        }
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: !Sub Tessera ${Env} frontend
+        Enabled: true
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        # COST: edge locations in North America and Europe only, the cheapest class. Visitors
+        # elsewhere are served from the nearest of those (a little slower, same price: $0
+        # within the always-free 1 TB / 10M requests a month).
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: site-bucket
+            # The REGIONAL endpoint (bucket.s3.<region>.amazonaws.com): OAC signs requests for
+            # that host; the global one can misroute right after the bucket is created.
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: "" # required key; empty because OAC is used instead
+        DefaultCacheBehavior:
+          TargetOriginId: site-bucket
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          Compress: true # gzip/brotli for JS, CSS and HTML
+          # AWS-managed policies, referenced by their fixed IDs (same in every account):
+          # CachingOptimized: honours the Cache-Control header each file is uploaded with
+          # (deploy.ps1: hashed assets for a year, index.html "no-cache"), no cookies or
+          # query strings in the cache key.
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          # SecurityHeadersPolicy: Strict-Transport-Security, X-Content-Type-Options: nosniff,
+          # X-Frame-Options: SAMEORIGIN, Referrer-Policy, X-XSS-Protection. A
+          # Content-Security-Policy comes later (it needs tuning for Cognito and Unsplash).
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true # HTTPS on *.cloudfront.net, free
+      Tags:
+        - Key: project
+          Value: tessera
+        - Key: service
+          Value: frontend
+        - Key: env
+          Value: !Ref Env
+
+  # ---------------------------------------------------------------- discovery (ADR 0002)
+  SiteUrlParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /tessera/${Env}/frontend/url
+      Type: String
+      Value: !Sub https://${Distribution.DomainName}
+      Description: Hosted frontend URL (deploy.ps1 adds it to Cognito callbacks and Catalogue CORS)
+      Tags:
+        project: tessera
+        service: frontend
+        env: !Ref Env
+
+  SiteBucketParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /tessera/${Env}/frontend/bucket-name
+      Type: String
+      Value: !Ref SiteBucket
+      Description: S3 bucket holding the frontend build (deploy.ps1 uploads to it)
+      Tags:
+        project: tessera
+        service: frontend
+        env: !Ref Env
+
+Outputs:
+  SiteUrl:
+    Description: Hosted frontend URL
+    Value: !Sub https://${Distribution.DomainName}
+  DistributionId:
+    Description: CloudFront distribution ID
+    Value: !Ref Distribution
+  SiteBucketName:
+    Description: S3 bucket holding the frontend build
+    Value: !Ref SiteBucket

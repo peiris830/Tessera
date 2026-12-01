@@ -1106,3 +1106,70 @@ events have them.
   changing the generated events); ruff clean.
 - **By hand:** reseeded the dev events with photos; checked Browse thumbnails, the detail
   banner and credit, and the organiser picker in the browser.
+
+## Phase 1 – Step 5f-1: frontend hosting stack (S3 + CloudFront)
+
+**What:** a new stack, `infra/frontend` (`tessera-dev-frontend`), to serve the React app over
+HTTPS, and `.\scripts\deploy.ps1 frontend` to deploy it, build the app and upload it.
+- **Private S3 bucket** for the `npm run build` output, readable only by our CloudFront
+  distribution through Origin Access Control.
+- **CloudFront Function** (`tessera-dev-spa-rewrite`): sends app routes without a file
+  extension (`/events/<id>`, `/auth/callback`) to `/index.html`.
+- **Distribution** on the default `*.cloudfront.net` domain: HTTPS only, GET/HEAD only,
+  AWS-managed CachingOptimized and SecurityHeadersPolicy, `PriceClass_100`.
+- **SSM:** `/tessera/dev/frontend/url` and `/tessera/dev/frontend/bucket-name`.
+- **`deploy.ps1` wiring:** `shared` now passes localhost plus the hosted URL as Cognito
+  callback/logout URLs, and `catalogue` passes both as CORS origins. Before the frontend
+  exists, it passes localhost only, which matches the current values, so nothing changes.
+
+**Why:**
+- **Own stack:** frontend changes never touch Cognito, and the stack can be deleted on its own.
+- **OAC over S3 website hosting:** website hosting needs a public bucket and has no HTTPS.
+- **A function instead of an error-page rule** for deep links: CloudFront error pages apply to
+  the whole distribution, so they would turn real 403/404s into `index.html` if an API is ever
+  routed through it.
+- **Cache headers instead of invalidations:** Vite's hashed file names make year-long caching
+  safe; `index.html` is `no-cache`, so a deploy is visible immediately.
+- **URL via SSM + `deploy.ps1`** rather than SSM-typed template parameters: the URL doesn't
+  exist before the first frontend deploy, and the script can fall back to localhost.
+
+**Concepts:**
+- **CloudFront:** AWS's content delivery network (CDN). Edge locations cache files near
+  visitors and terminate HTTPS. A *distribution* has *origins* (here, the bucket) and *cache
+  behaviours* (how requests are cached and which headers are added).
+- **Origin Access Control (OAC):** CloudFront signs its S3 requests with SigV4. The bucket
+  policy allows the `cloudfront.amazonaws.com` service principal only when `AWS:SourceArn` is
+  our distribution. Without that condition, any distribution in any account could read the
+  bucket (the "confused deputy" problem).
+- **CloudFront Functions:** small JavaScript handlers (`cloudfront-js-2.0` runtime) run on
+  every viewer request at the edge, in under a millisecond. `AutoPublish` puts each new version
+  live (it otherwise stays in the DEVELOPMENT stage).
+- **Managed policies:** AWS-provided cache and response-header policies, referenced by fixed
+  IDs. CachingOptimized honours each file's `Cache-Control`; SecurityHeadersPolicy adds HSTS,
+  `nosniff`, `X-Frame-Options` and `Referrer-Policy`.
+- **CommaDelimitedList parameters:** `CallbackUrls`/`AllowedOrigins` take `a,b`; on the CLI,
+  `--parameter-overrides` replaces samconfig's list, so `Env` is passed again.
+
+**Problems hit:**
+- **MIME types on Windows:** `aws s3 sync` guesses content types from the Windows registry,
+  which can label `.js` as `text/plain`, and browsers refuse module scripts served like that.
+  The script uploads JS, CSS, HTML, SVG and fonts with explicit types. The font files turned
+  out to live under `assets/` too, so they get the year-long cache.
+- **`sam validate`: "Empty key at line 1 col 0":** the new `samconfig.toml` was written with a
+  UTF-8 byte-order mark (the default for PowerShell 5.1 and my editor tool); rewritten without
+  one.
+- **Testing JavaScript that lives inside YAML:** the test reads `FunctionCode` from the template
+  and runs it with `node -e`, so the tested code is exactly what gets deployed.
+
+**Cost:** about $0. CloudFront's always-free tier is 1 TB and 10M requests a month, plus 2M
+function invocations; the bucket holds about 1 MB; no logs and no WAF.
+
+**Verified:**
+- **Stack tests:** 22 pytest tests: the bucket is private, encrypted and refuses HTTP; only our
+  distribution may read, objects only; OAC with SigV4; HTTPS redirect and GET/HEAD; managed
+  policy IDs; the function association and no error-page rule; cost settings; the SSM
+  contract; no IAM resources; tags. The CloudFront Function itself runs in Node for 6 app
+  routes and 4 real files, and keeps the query string (the OAuth `code`).
+- **Checks:** `sam validate --lint` (cfn-lint) and ruff are clean; `deploy.ps1` parses;
+  `npm run build` output checked against the upload rules.
+- **Not yet:** deploying. That is 5f-2.

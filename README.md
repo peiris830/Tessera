@@ -32,6 +32,7 @@ and the correctness rules. Design decisions are recorded in [docs/adr/](docs/adr
 ```
 docs/                 architecture, ADRs, test evidence
 infra/shared/         shared SAM stack: Cognito user pool, EventBridge bus
+infra/frontend/       frontend hosting: private S3 bucket + CloudFront
 services/<name>/      src/app/, tests/, openapi.yaml, template.yaml (one SAM stack per service)
 frontend/             static site (S3 + CloudFront)
 data-platform/        Firehose/Glue infra, dbt project, dashboard
@@ -47,8 +48,9 @@ Phase 1 (core platform) is in progress. The scaffold and architecture docs are d
 [shared platform stack](infra/shared/) (Cognito with a hosted login page and self sign-up, EventBridge bus) and the
 [Catalogue](services/catalogue/) service are deployed to the dev environment and covered by
 end-to-end tests. Browsing events is public. The [frontend](frontend/) has its shell, theme and
-split-view layout, signs people in with Cognito and browses live events from the API (the
-organiser console still shows sample data until step 5d). The other services are still to come.
+split-view layout, signs people in with Cognito, browses live events with Unsplash cover photos,
+and has an organiser console for creating and publishing events. Hosting it on S3 + CloudFront
+([infra/frontend](infra/frontend/)) is in progress. The other services are still to come.
 
 ## Prerequisites
 
@@ -61,10 +63,13 @@ Each service and `infra/shared` has its own README with test and deploy commands
 aws login --profile tessera-dev; $env:AWS_PROFILE = "tessera-dev"
 .\scripts\deploy.ps1 shared       # first: Cognito, event bus, artifacts bucket, SSM parameters
 .\scripts\deploy.ps1 catalogue    # sam build (Docker running) + sam deploy
-.\scripts\frontend-env.ps1         # frontend/.env.local from SSM (after either deploy)
+.\scripts\frontend-env.ps1         # frontend/.env.local from SSM, for npm run dev (after either deploy)
+.\scripts\deploy.ps1 frontend     # S3 + CloudFront stack, then build and upload the app
 ```
 
-Each deploy shows a CloudFormation change set and waits for confirmation.
+Each deploy shows a CloudFormation change set and waits for confirmation. The first time the
+frontend is deployed, run `shared` and `catalogue` again afterwards: they add the hosted URL to
+Cognito's allowed sign-in callbacks and to the API's CORS origins.
 
 ## Test users and end-to-end tests (PowerShell, repo root)
 
