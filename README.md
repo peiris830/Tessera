@@ -49,8 +49,8 @@ Phase 1 (core platform) is in progress. The scaffold and architecture docs are d
 [Catalogue](services/catalogue/) service are deployed to the dev environment and covered by
 end-to-end tests. Browsing events is public. The [frontend](frontend/) has its shell, theme and
 split-view layout, signs people in with Cognito, browses live events with Unsplash cover photos,
-and has an organiser console for creating and publishing events. Hosting it on S3 + CloudFront
-([infra/frontend](infra/frontend/)) is in progress. The other services are still to come.
+and has an organiser console for creating and publishing events. It is hosted on S3 +
+CloudFront ([infra/frontend](infra/frontend/)). The other services are still to come.
 
 ## Prerequisites
 
@@ -69,7 +69,9 @@ aws login --profile tessera-dev; $env:AWS_PROFILE = "tessera-dev"
 
 Each deploy shows a CloudFormation change set and waits for confirmation. The first time the
 frontend is deployed, run `shared` and `catalogue` again afterwards: they add the hosted URL to
-Cognito's allowed sign-in callbacks and to the API's CORS origins.
+Cognito's allowed sign-in callbacks and to the API's CORS origins. For a settings-only change
+to a service, `.\scripts\deploy.ps1 catalogue -SkipBuild` reuses the last build (refused if the
+code changed since), so the function isn't updated needlessly.
 
 ## Test users and end-to-end tests (PowerShell, repo root)
 

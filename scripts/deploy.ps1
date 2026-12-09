@@ -25,6 +25,7 @@
     .\scripts\deploy.ps1 shared       # infra/shared (only inline code, so no build or bucket needed)
     .\scripts\deploy.ps1 catalogue    # services/catalogue: sam build, then sam deploy
     .\scripts\deploy.ps1 frontend     # infra/frontend + build and upload the React app
+    .\scripts\deploy.ps1 catalogue -SkipBuild   # settings-only change: reuse the last sam build
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
@@ -32,10 +33,18 @@ param(
     [string]$Stack,
 
     [ValidateSet("dev")]
-    [string]$Environment = "dev"
+    [string]$Environment = "dev",
+
+    # Services only: deploy the previous `sam build` output (.aws-sam/build) instead of building
+    # again. The unchanged package keeps its fingerprint, so a settings-only change (e.g. CORS
+    # origins) doesn't update the function. Refused if src/ or template.yaml changed since.
+    [switch]$SkipBuild
 )
 
 $ErrorActionPreference = "Stop"
+if ($SkipBuild -and $Stack -in @("shared", "frontend")) {
+    throw "-SkipBuild only applies to services with a sam build step (e.g. catalogue)."
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $devServer = "http://localhost:5173"
 
@@ -146,9 +155,23 @@ if ($Stack -eq "catalogue") {
     $overrides += "AllowedOrigins=$((Get-SiteOrigins) -join ',')"
 }
 
-Push-Location (Join-Path $repo "services\$Stack")
+$service = Join-Path $repo "services\$Stack"
+if ($SkipBuild) {
+    # Refuse to deploy code older than the source: compare the last build with every source file.
+    $built = Join-Path $service ".aws-sam\build\template.yaml"
+    if (-not (Test-Path $built)) { throw "No previous build for ${Stack}: run without -SkipBuild." }
+    $builtAt = (Get-Item $built).LastWriteTime
+    $newer = @(Get-ChildItem -Recurse -File (Join-Path $service "src")) + @(Get-Item (Join-Path $service "template.yaml")) |
+        Where-Object { $_.FullName -notmatch '\\__pycache__\\' -and $_.LastWriteTime -gt $builtAt }
+    if ($newer) {
+        throw "Changed since the last build ($($newer[0].Name) and $($newer.Count - 1) more): run without -SkipBuild."
+    }
+    Write-Host "==> Reusing the build from $builtAt" -ForegroundColor Cyan
+}
+
+Push-Location $service
 try {
-    Invoke-Checked "sam build ($Stack; Docker must be running)" { sam build }
+    if (-not $SkipBuild) { Invoke-Checked "sam build ($Stack; Docker must be running)" { sam build } }
     Invoke-Checked "sam deploy ($Stack -> s3://$bucket)" {
         sam deploy --s3-bucket $bucket --parameter-overrides @overrides
     }

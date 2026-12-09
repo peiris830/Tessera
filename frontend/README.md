@@ -16,9 +16,9 @@ React + TypeScript single-page app built with Vite, Mantine, TanStack Query and 
 - [x] 5b-2: Cognito login page, OAuth settings, self sign-up; config from SSM
 - [x] 5b-3: sign-in in the app (hosted login page, PKCE), user menu, role-aware navigation
 - [x] 5c: browse + event details from the live API (Load more, date range, search over loaded events)
-- [x] 5d: organiser console (create, edit, publish) on the live API; not yet checked by hand in the browser
+- [x] 5d: organiser console (create, edit, publish) on the live API
 - [x] 5e: Unsplash cover photos: backend proxy (5e-1); `EventCover` everywhere, picker modal, credit (5e-2)
-- [ ] 5f: hosting on S3 + CloudFront (stack + deploy script done; first deploy pending)
+- [x] 5f: hosted on S3 + CloudFront (deployed; checked in the browser)
 
 ## Commands (PowerShell, from this folder)
 

@@ -1173,3 +1173,65 @@ function invocations; the bucket holds about 1 MB; no logs and no WAF.
 - **Checks:** `sam validate --lint` (cfn-lint) and ruff are clean; `deploy.ps1` parses;
   `npm run build` output checked against the upload rules.
 - **Not yet:** deploying. That is 5f-2.
+
+## Phase 1 – Step 5f-2: frontend deployed + `-SkipBuild`
+
+**What:** the frontend is live on CloudFront (`tessera-dev-frontend`), and Cognito and the
+Catalogue API accept it.
+- **Deploy order:** `deploy.ps1 frontend` (7 resources added, all free tier), then `shared`
+  (`AppClient` modified in place: the CloudFront URL added to callback/logout URLs), then
+  `catalogue` (`CatalogueApi` CORS origins). This order is only needed once: the CloudFront URL
+  never changes, so later frontend deploys are just `deploy.ps1 frontend`.
+- **`deploy.ps1 <service> -SkipBuild`:** deploys the previous `sam build` output instead of
+  building again. It is refused when there is no build yet, when any file in `src/` or
+  `template.yaml` is newer than the build, and for `shared`/`frontend`. Building stays the
+  default.
+
+**Why `-SkipBuild`:** the catalogue redeploy, a CORS-only change, also showed
+`Modify CatalogueFunction`. Each container build produces slightly different bytes
+(timestamps, package metadata), so CloudFormation sees a new code package even though the code
+is identical. Harmless, but it hides what really changed in the change set. Reusing the build
+keeps the package's fingerprint, so only the real change shows.
+
+**Concepts:**
+- **Why services need a build:** Lambda runs a zip of the code plus its libraries compiled for
+  Linux on ARM (Graviton); `sam build` makes it in a Docker container that mimics Lambda.
+- **Allow-lists on both sides of sign-in:** Cognito only redirects to listed callback URLs
+  (stops a phishing site receiving sign-in codes); the API's CORS list tells browsers which
+  sites may call it. Neither can name a CloudFront URL before it exists, hence the one-off
+  redeploys.
+- **CloudFront `X-Cache`:** `Miss` = fetched from S3, `Hit` = served from the edge,
+  `RefreshHit` = a `no-cache` file revalidated with S3 (unchanged, so served from the edge).
+
+**Problems hit:**
+- **Unexpected `Modify CatalogueFunction`** in a settings-only change set: explained above,
+  fixed with `-SkipBuild`.
+- **`"$Stack:"` in a PowerShell string is a parse error** (it reads as a drive-qualified
+  variable like `$env:X`); written `${Stack}:`.
+- **Bundle-size warning:** `vite build` warns that the JS bundle is over 500 kB (274 kB
+  gzipped). Harmless for now; code splitting is on the later list.
+
+**Cost:** $0. The budgets showed $0.00 actual spend before the deploy, and the free-tier usage
+API showed everything far below the always-free limits. Nothing in the new stack charges by
+the hour.
+
+**Verified:**
+- **Live site (curl):**
+  - `/` and the deep links `/events/<id>` and `/organiser/events` return 200 with
+    `index.html`;
+  - JS, CSS, woff2 and SVG have the right content types; `assets/*` are cached for a year
+    (immutable) and `index.html`/`favicon.svg` are `no-cache`;
+  - HSTS, `nosniff`, `X-Frame-Options` and `Referrer-Policy` are on every response;
+  - `http://` gives a 301 to https; a missing file is a 403; the bucket opened directly is a
+    403.
+- **API and Cognito:**
+  - CORS preflights from the CloudFront site and from localhost are allowed; another origin
+    gets no allow header;
+  - a GET from the site is allowed;
+  - the Cognito app client lists both callback and both logout URLs.
+- **By hand on the hosted site** (this also closes the 5d check): browsing with photos, the
+  detail page and reloading a deep link; sign-in as organiser1 returning to the hosted site;
+  create a draft with a cover, save, publish (shows on Browse); the "Discard unsaved changes?"
+  dialog; sign-out.
+- **`-SkipBuild`:** the script parses; refused for `frontend`; with the current build no source
+  file is newer; touching `main.py` is detected (timestamp restored afterwards).

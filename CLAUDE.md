@@ -208,8 +208,8 @@ README.md                overview, prerequisites, config variable names, deploy/
 - [x] Phase 1 – Step 3b: synthetic test users (scripts/seed_users.py) + e2e token tests
 - [x] Phase 1 – Step 4: Catalogue deployed (tessera-dev-catalogue) + e2e API smoke tests
 - [x] Phase 1 – Step 4b: own artifacts bucket in shared stack, scripts/deploy.ps1 (deploy with
-  `.\scripts\deploy.ps1 shared|catalogue`), quieter loggers, SAM-managed bucket removed
-- [ ] Phase 1 – Step 5 (in progress): frontend
+  `.\scripts\deploy.ps1 shared|catalogue|frontend`), quieter loggers, SAM-managed bucket removed
+- [x] Phase 1 – Step 5: frontend (shell, sign-in, browse, organiser console, cover photos, hosting)
   - [x] 5a: Mantine shell, split view, mosaic covers, sample data (4d12144)
   - [x] 5b-1 (deployed, 20 e2e pass): public `GET /v1/events` + `GET /v1/events/{id}`
     (Authorizer NONE; PUBLISHED/CANCELLED only, drafts 404 for everyone), new
@@ -235,8 +235,7 @@ README.md                overview, prerequisites, config variable names, deploy/
     placeholder, "Event not found"); CatalogueProvider (one client, bearer token); tests use
     `fakeCatalogue` through the real typed client; `scripts/synthetic_events.py` +
     `seed_events.py` (no cancelled event yet: the API has no cancel endpoint)
-  - [x] 5d (72 Vitest tests, no backend change; **not yet checked by hand in the browser**:
-    do that during a later step, e.g. 5e):
+  - [x] 5d (72 Vitest tests, no backend change; checked by hand on the hosted site in 5f-2):
     organiser console on the live API: `features/organiser/queries.ts` (load all pages,
     create/update/publish mutations refreshing my-events + Browse caches), `formMapping.ts`
     (diff-only PATCH, UTC instants, 422 message → field), EventForm (server errors, lands on
@@ -258,11 +257,12 @@ README.md                overview, prerequisites, config variable names, deploy/
       (`cover` form value → `coverPhotoId` diff), fake API cover routes, test setup clears
       notifications; `scripts/cover_photos.py` (4 per genre, curated with
       `scripts/find_cover_photos.py`), seed covers on published events, `--no-covers`
-  - [ ] 5f: host the frontend on S3 + CloudFront
+  - [x] 5f: host the frontend on S3 + CloudFront (https://<id>.cloudfront.net, in SSM /tessera/dev/frontend/url; not shared yet)
     - [x] 5f-1 (22 stack tests incl. the CloudFront Function run in Node, cfn-lint clean): `infra/frontend` stack, `deploy.ps1 frontend` (build + upload with
       explicit content types and cache headers), URL wired into Cognito callbacks and Catalogue CORS
-    - [ ] 5f-2 (in progress): deploy, redeploy shared + catalogue, browser check on the hosted URL (incl.
-      the pending 5d checks)
+    - [x] 5f-2 (deployed; headers, deep links, CORS and callbacks checked; browser check on the
+      hosted URL incl. the 5d console checks): `deploy.ps1 <service> -SkipBuild` reuses the last
+      build for settings-only deploys (refused if src/ or template.yaml is newer)
 - [ ] Later (after step 4): local dev environment: docker-compose with DynamoDB Local,
   AWS_ENDPOINT_URL, table bootstrap from template.yaml, local-only auth shortcut that refuses
   to start inside Lambda; e2e smoke tests runnable against local or AWS
