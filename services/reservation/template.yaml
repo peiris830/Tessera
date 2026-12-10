@@ -1,0 +1,246 @@
+# Tessera Reservation service: SAM template.
+#
+# Same shape as the Catalogue stack (see services/catalogue/template.yaml for the basics):
+# one Lambda behind an HTTP API with the Cognito JWT authorizer, and this service's own
+# DynamoDB table. Stack name: tessera-<env>-reservation.
+#
+# Prerequisites: the shared stack (Cognito SSM parameters) and the Catalogue stack (its API
+# URL in SSM, used to learn an event's capacity on its first reservation, ADR 0003).
+
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Tessera Reservation service - holds and capacity counters (Lambda + HTTP API + DynamoDB).
+
+Parameters:
+  Env:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: Deployment environment; used in resource names and SSM paths.
+
+  CognitoIssuerUrl:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /tessera/dev/cognito/issuer-url
+    Description: SSM parameter holding the Cognito user pool issuer URL (from the shared stack).
+  CognitoAppClientId:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /tessera/dev/cognito/app-client-id
+    Description: SSM parameter holding the Cognito app client ID (from the shared stack).
+  CatalogueApiUrl:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /tessera/dev/catalogue/api-url
+    Description: SSM parameter holding the Catalogue API base URL (from the Catalogue stack).
+
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: http://localhost:5173
+    Description: Browser origins allowed to call this API (CORS); deploy.ps1 adds the hosted site.
+
+  HoldMinutes:
+    Type: Number
+    Default: 10
+    MinValue: 1
+    MaxValue: 60
+    Description: How long a hold keeps its place before it expires.
+
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90]
+    Description: How long CloudWatch keeps logs.
+
+Conditions:
+  IsProd: !Equals [!Ref Env, prod]
+
+Resources:
+  # ---------------------------------------------------------------- data
+  ReservationsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete # dev data is synthetic; prod uses DeletionProtectionEnabled
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub tessera-${Env}-reservations
+      BillingMode: PAY_PER_REQUEST
+      # Single-table design (app/repository.py): counters, active-hold guards and
+      # reservations share generic PK/SK keys.
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        # An attendee's reservations, newest first. Sparse: only reservation items have userId.
+        - IndexName: by-user
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true # < $0.01/month at this size
+      DeletionProtectionEnabled: !If [IsProd, true, false]
+      Tags:
+        - Key: project
+          Value: tessera
+        - Key: service
+          Value: reservation
+        - Key: env
+          Value: !Ref Env
+
+  # ---------------------------------------------------------------- compute
+  ReservationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub tessera-${Env}-reservation
+      Description: Reservation API (FastAPI via Mangum)
+      CodeUri: src/
+      Handler: app.main.handler
+      Runtime: python3.12
+      Architectures: [arm64]
+      MemorySize: 512
+      Timeout: 10
+      Environment:
+        Variables:
+          RESERVATIONS_TABLE_NAME: !Ref ReservationsTable
+          CATALOGUE_API_URL: !Ref CatalogueApiUrl
+          HOLD_MINUTES: !Ref HoldMinutes
+          LOG_LEVEL: INFO
+      LoggingConfig:
+        LogGroup: !Ref ReservationFunctionLogGroup
+        LogFormat: Text
+      # Least privilege: the calls app/repository.py makes, on this table only. A
+      # TransactWriteItems call is authorised per item, by that item's own action (Update ->
+      # UpdateItem, Put -> PutItem, Delete -> DeleteItem), so there's no separate
+      # "transaction" permission. No Scan.
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: ReadWriteReservations
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt ReservationsTable.Arn
+            - Sid: QueryByUser
+              Effect: Allow
+              Action:
+                - dynamodb:Query
+              Resource: !Sub ${ReservationsTable.Arn}/index/by-user
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ReservationApi
+            Method: GET
+            Path: /v1/health
+            Auth:
+              Authorizer: NONE # public liveness check
+        # CORS preflight without a token (see the Catalogue template for why).
+        Preflight:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ReservationApi
+            Method: OPTIONS
+            Path: /v1/{proxy+}
+            Auth:
+              Authorizer: NONE
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ReservationApi
+            Method: ANY
+            Path: /v1/{proxy+} # everything else needs a valid Cognito JWT
+      Tags:
+        project: tessera
+        service: reservation
+        env: !Ref Env
+
+  ReservationFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/tessera-${Env}-reservation
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ---------------------------------------------------------------- API
+  ReservationApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: !Sub tessera-${Env}-reservation-api
+      Auth:
+        DefaultAuthorizer: CognitoJwt
+        Authorizers:
+          CognitoJwt:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Ref CognitoIssuerUrl
+              audience:
+                - !Ref CognitoAppClientId
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [authorization, content-type, x-correlation-id]
+        ExposeHeaders: [x-correlation-id, location]
+        MaxAge: 600
+        AllowCredentials: false
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      AccessLogSettings:
+        DestinationArn: !GetAtt ReservationApiAccessLogGroup.Arn
+        Format: >-
+          {"requestId":"$context.requestId","time":"$context.requestTime",
+          "routeKey":"$context.routeKey","status":"$context.status",
+          "latencyMs":"$context.responseLatency",
+          "integrationError":"$context.integrationErrorMessage",
+          "authorizerError":"$context.authorizer.error"}
+      Tags:
+        project: tessera
+        service: reservation
+        env: !Ref Env
+
+  ReservationApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/tessera-${Env}-reservation
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ---------------------------------------------------------------- discovery (ADR 0002)
+  ReservationApiUrlParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /tessera/${Env}/reservation/api-url
+      Type: String
+      Value: !Sub https://${ReservationApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+      Description: Base URL of the Reservation HTTP API
+      Tags:
+        project: tessera
+        service: reservation
+        env: !Ref Env
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the Reservation API
+    Value: !Sub https://${ReservationApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+  ReservationsTableName:
+    Description: DynamoDB table holding counters, guards and reservations
+    Value: !Ref ReservationsTable
+  FunctionName:
+    Description: Lambda function serving the API
+    Value: !Ref ReservationFunction

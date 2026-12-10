@@ -15,7 +15,7 @@ needs another way to learn the capacity. Phase 1 has no EventBridge consumers ye
 On `POST /v1/reservations` for an event:
 
 1. Try the atomic counter update
-   (`ConditionExpression: held + confirmed < capacity`; increments `held`).
+   (`ConditionExpression: available > 0`; decrements `available`, increments `held`).
 2. If the counter item **doesn't exist yet**, call Catalogue `GET /v1/events/{eventId}` and
    create the counter with `PutItem` + `ConditionExpression: attribute_not_exists(PK)`.
    If two first requests race, one put wins. The loser gets
@@ -24,6 +24,14 @@ On `POST /v1/reservations` for an event:
 
 The call to Catalogue forwards the caller's own JWT. Browsing events is something any
 signed-in user may do anyway, so no extra service credentials are needed.
+
+**Update (2026-12-10, step 6a):**
+- *Counter shape.* A `ConditionExpression` can't do arithmetic, so "held + confirmed <
+  capacity" isn't expressible. The counter stores `available` (= capacity − held − confirmed),
+  and the condition is `available > 0`. The hold itself is written in the same
+  `TransactWriteItems` call as the counter update.
+- *No token.* Since step 5b-1, `GET /v1/events/{id}` is public, so Reservation calls it without
+  a token. It forwards only the correlation ID.
 
 ## Alternatives considered
 

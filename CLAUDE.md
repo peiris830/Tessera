@@ -103,7 +103,8 @@ No service reads another service's table. Communication is via REST APIs or even
 | Tests | pytest, moto, httpx; k6 or Locust |
 
 ## Key correctness patterns
-- **Capacity:** atomic `UpdateItem` with `ConditionExpression: held + confirmed < capacity`;
+- **Capacity:** atomic update with `ConditionExpression: available > 0` (condition expressions
+  can't do arithmetic, so the counter stores `available = capacity - held - confirmed`);
   a failed condition → `409 Conflict`.
 - **Ticket issuance idempotency:** `PutItem` with `attribute_not_exists(reservationId)`.
 - **Entry validation:** conditional update `status = ISSUED → USED`; a second scan → `409`.
@@ -199,6 +200,21 @@ README.md                overview, prerequisites, config variable names, deploy/
   callback/logout URLs (shared) and CORS origins (catalogue). `deploy.ps1 frontend` = stack
   deploy + `.env.local` + build + `s3 sync`. Hosted URL not shared until the "before sharing"
   items are done. Split: 5f-1 code + tests, 5f-2 deploy + browser check.
+- Step 6 (agreed): 6a Reservation holds, 6b Mock Payment, 6c confirm + compensation + SQS
+  `IssueTicket` (+DLQ), 6d Ticketing (consumer, idempotent issue, scan), 6e frontend flow;
+  remaining Phase 1 ops items (health checks, alarm, PITR restore, correlation via SQS) = Step 7.
+- 6a (agreed): one place per reservation; one active hold per user per event (guard item
+  `ACTIVEHOLD#<sub>`, 409 `ACTIVE_HOLD_EXISTS` with the existing ID in `Location`); hold =
+  `TransactWriteItems` (counter `available > 0` + guard + reservation), release the same way;
+  `TransactionConflict` retried with jittered backoff, then 503; holds expire after
+  `HOLD_MINUTES` (10): expired holds show as `EXPIRED` and are freed lazily (the owner's next
+  reserve/release; confirm in 6c); background release in Phase 2. Single table PK/SK
+  (`EVENT#<id>`/`COUNTER`, `EVENT#<id>`/`ACTIVEHOLD#<sub>`, `RESERVATION#<id>`/`RESERVATION`),
+  GSI `by-user` (userId + createdAt); other users' reservations → 403. Routes: POST/GET
+  `/v1/reservations`, GET `/v1/reservations/{id}`, POST `/v1/reservations/{id}/release`;
+  `attendee` group only. Counter created from Catalogue's public `GET /v1/events/{id}` (no
+  token needed now browsing is public). Race test: e2e with capacity 1 and ~10 attendees
+  (`attendee3`–`attendee12@example.com` added to the synthetic users).
 ## Current status
 - [x] Phase 1 – Step 1: repo scaffold + architecture diagram (docs/architecture.md, ADR 0001)
 - [x] Open architecture questions resolved as ADRs 0002–0004
@@ -263,6 +279,19 @@ README.md                overview, prerequisites, config variable names, deploy/
     - [x] 5f-2 (deployed; headers, deep links, CORS and callbacks checked; browser check on the
       hosted URL incl. the 5d console checks): `deploy.ps1 <service> -SkipBuild` reuses the last
       build for settings-only deploys (refused if src/ or template.yaml is newer)
+- [ ] Phase 1 – Step 6: reserve → pay → ticket
+  - [ ] 6a: Reservation service: holds with capacity counter, release, lazy expiry, race test
+    - [x] 6a-1 (110 unit tests, cfn-lint clean; not deployed): `services/reservation`
+      (`holds.py` retry loop + lazy expiry, `repository.py` hold/end-hold transactions,
+      `catalogue.py` client), template (table + `by-user` GSI, Lambda, HTTP API, SSM
+      `/tessera/<env>/reservation/api-url`), `deploy.ps1 reservation`, attendee3–12,
+      `tests/e2e/test_reservation_api.py`; counter stores `available` (no arithmetic in
+      condition expressions; docs + ADR 0003 corrected)
+    - [ ] 6a-2: seed the new users, deploy, run the e2e race test
+  - [ ] 6b: Mock Payment service (IAM auth, SigV4, configurable delay/failure)
+  - [ ] 6c: confirm + compensation + `IssueTicket` SQS queue (+DLQ)
+  - [ ] 6d: Ticketing service (SQS consumer, idempotent issuance, get tickets, scan)
+  - [ ] 6e: frontend reserve → pay → ticket flow, My tickets, staff scan page
 - [ ] Later (after step 4): local dev environment: docker-compose with DynamoDB Local,
   AWS_ENDPOINT_URL, table bootstrap from template.yaml, local-only auth shortcut that refuses
   to start inside Lambda; e2e smoke tests runnable against local or AWS

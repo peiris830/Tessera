@@ -63,12 +63,13 @@ Each service and `infra/shared` has its own README with test and deploy commands
 aws login --profile tessera-dev; $env:AWS_PROFILE = "tessera-dev"
 .\scripts\deploy.ps1 shared       # first: Cognito, event bus, artifacts bucket, SSM parameters
 .\scripts\deploy.ps1 catalogue    # sam build (Docker running) + sam deploy
+.\scripts\deploy.ps1 reservation  # after catalogue (reads its API URL from SSM)
 .\scripts\frontend-env.ps1         # frontend/.env.local from SSM, for npm run dev (after either deploy)
 .\scripts\deploy.ps1 frontend     # S3 + CloudFront stack, then build and upload the app
 ```
 
 Each deploy shows a CloudFormation change set and waits for confirmation. The first time the
-frontend is deployed, run `shared` and `catalogue` again afterwards: they add the hosted URL to
+frontend is deployed, run `shared`, `catalogue` and `reservation` again afterwards: they add the hosted URL to
 Cognito's allowed sign-in callbacks and to the API's CORS origins. For a settings-only change
 to a service, `.\scripts\deploy.ps1 catalogue -SkipBuild` reuses the last build (refused if the
 code changed since), so the function isn't updated needlessly.
@@ -78,7 +79,8 @@ code changed since), so the function isn't updated needlessly.
 ```powershell
 py -3.12 -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -r requirements-dev.txt
 $env:AWS_PROFILE = "tessera-dev"          # after: aws login --profile tessera-dev
-python scripts/seed_users.py              # synthetic users (attendee1/2, organiser1/2, staff1 @example.com)
+python scripts/seed_users.py              # synthetic users @example.com: attendee1-12 (3-12 for
+                                          # the reservation race test), organiser1/2, staff1
 python scripts/seed_events.py             # ~25 realistic synthetic events via the API, Unsplash covers
                                           # on published ones (--replace, --delete, --no-covers)
 pytest                                    # tests/scripts (unit) + tests/e2e against the deployed dev environment

@@ -25,7 +25,11 @@ USERS = (
     SyntheticUser("organiser1@example.com", "organiser"),
     SyntheticUser("organiser2@example.com", "organiser"),  # "not your event" cases
     SyntheticUser("staff1@example.com", "venue_staff"),
+    # More attendees for the "competing for the last place" race test (tests/e2e).
+    *(SyntheticUser(f"attendee{n}@example.com", "attendee") for n in range(3, 13)),
 )
+
+RACE_ATTENDEES = tuple(u.email for u in USERS if u.group == "attendee")
 
 
 @dataclass(frozen=True)

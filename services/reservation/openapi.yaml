@@ -1,0 +1,368 @@
+openapi: 3.1.0
+info:
+  title: Tessera Reservation API
+  description: Holds on event places, with capacity counters (attendees only).
+  version: 0.1.0
+paths:
+  /v1/health:
+    get:
+      tags:
+      - ops
+      summary: Health
+      description: 'Liveness check: the function is up and can serve requests.'
+      operationId: health_v1_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Health V1 Health Get
+  /v1/reservations:
+    post:
+      tags:
+      - reservations
+      summary: Place Hold
+      description: 'Hold one place on a published event for `expiresAt - createdAt`
+        (10 minutes).
+
+
+        409 codes: SOLD_OUT, EVENT_STARTED, EVENT_NOT_BOOKABLE (cancelled), ACTIVE_HOLD_EXISTS
+
+        (one active hold per attendee per event; `Location` points at the existing
+        one).'
+      operationId: place_hold_v1_reservations_post
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservationCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationOut'
+        '401':
+          description: No valid identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Signed in, but not allowed (wrong role or not the owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Conflict with the current state (sold out, hold already exists,
+            not held...)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 'A dependency (Catalogue) is unavailable, or too many competing
+            requests: retry'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - cognitoJwt: []
+    get:
+      tags:
+      - reservations
+      summary: List My Reservations
+      description: The caller's reservations, newest first. Follow `nextToken` for
+        more pages.
+      operationId: list_my_reservations_v1_reservations_get
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 20
+          title: Limit
+      - name: nextToken
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 1024
+          - type: 'null'
+          title: Nexttoken
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationPage'
+        '400':
+          description: Bad request (e.g. invalid nextToken)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: No valid identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Signed in, but not allowed (wrong role or not the owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - cognitoJwt: []
+  /v1/reservations/{reservation_id}:
+    get:
+      tags:
+      - reservations
+      summary: Get Reservation
+      description: One of the caller's reservations.
+      operationId: get_reservation_v1_reservations__reservation_id__get
+      parameters:
+      - name: reservation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Reservation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationOut'
+        '401':
+          description: No valid identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Signed in, but not allowed (wrong role or not the owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - cognitoJwt: []
+  /v1/reservations/{reservation_id}/release:
+    post:
+      tags:
+      - reservations
+      summary: Release Hold
+      description: 'Give a held place back (status RELEASED; EXPIRED if the hold had
+        already run out).
+
+        409 RESERVATION_NOT_HELD if it was already released or expired.'
+      operationId: release_hold_v1_reservations__reservation_id__release_post
+      parameters:
+      - name: reservation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Reservation Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationOut'
+        '401':
+          description: No valid identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Signed in, but not allowed (wrong role or not the owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Conflict with the current state (sold out, hold already exists,
+            not held...)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 'A dependency (Catalogue) is unavailable, or too many competing
+            requests: retry'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - cognitoJwt: []
+components:
+  schemas:
+    ErrorDetail:
+      properties:
+        code:
+          type: string
+          title: Code
+          examples:
+          - SOLD_OUT
+        message:
+          type: string
+          title: Message
+          examples:
+          - No places left for this event
+        correlationId:
+          type: string
+          title: Correlationid
+          examples:
+          - 2f7fe8ec-c0af-4b49-bcf5-54a4bd6250e3
+      type: object
+      required:
+      - code
+      - message
+      - correlationId
+      title: ErrorDetail
+    ErrorResponse:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+      type: object
+      required:
+      - error
+      title: ErrorResponse
+    ReservationCreate:
+      properties:
+        eventId:
+          type: string
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9-]+$
+          title: Eventid
+      additionalProperties: false
+      type: object
+      required:
+      - eventId
+      title: ReservationCreate
+    ReservationOut:
+      properties:
+        reservationId:
+          type: string
+          title: Reservationid
+        eventId:
+          type: string
+          title: Eventid
+        status:
+          $ref: '#/components/schemas/ReservationStatus'
+        createdAt:
+          type: string
+          format: date-time
+          title: Createdat
+        updatedAt:
+          type: string
+          format: date-time
+          title: Updatedat
+        expiresAt:
+          type: string
+          format: date-time
+          title: Expiresat
+          description: When a HELD reservation stops holding its place
+      type: object
+      required:
+      - reservationId
+      - eventId
+      - status
+      - createdAt
+      - updatedAt
+      - expiresAt
+      title: ReservationOut
+    ReservationPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ReservationOut'
+          type: array
+          title: Items
+        nextToken:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Nexttoken
+          description: Pass as nextToken to get the next page; absent on the last
+      type: object
+      required:
+      - items
+      title: ReservationPage
+    ReservationStatus:
+      type: string
+      enum:
+      - HELD
+      - RELEASED
+      - EXPIRED
+      title: ReservationStatus
+  securitySchemes:
+    cognitoJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Cognito token; verified by API Gateway's JWT authorizer.

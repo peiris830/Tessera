@@ -8,10 +8,10 @@
     (/tessera/<env>/artifacts/bucket-name) and passes it to `sam deploy`.
 
     The hosted frontend URL (/tessera/<env>/frontend/url, written by the frontend stack) is
-    passed to the shared stack as Cognito callback/logout URLs and to Catalogue as an allowed
+    passed to the shared stack as Cognito callback/logout URLs and to the APIs as an allowed
     CORS origin, next to the Vite dev server (http://localhost:5173). Before the frontend
     stack exists, only localhost is passed. So the first time: shared, catalogue, frontend,
-    then shared and catalogue again.
+    then shared and the services again.
 
     `frontend` deploys the hosting stack, writes frontend/.env.local from SSM, builds the app
     and uploads it to the site bucket: hashed files under assets/ cached for a year, everything
@@ -24,12 +24,13 @@
     $env:AWS_PROFILE = "tessera-dev"
     .\scripts\deploy.ps1 shared       # infra/shared (only inline code, so no build or bucket needed)
     .\scripts\deploy.ps1 catalogue    # services/catalogue: sam build, then sam deploy
+    .\scripts\deploy.ps1 reservation  # services/reservation (after catalogue: reads its URL from SSM)
     .\scripts\deploy.ps1 frontend     # infra/frontend + build and upload the React app
     .\scripts\deploy.ps1 catalogue -SkipBuild   # settings-only change: reuse the last sam build
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("shared", "catalogue", "frontend")]
+    [ValidateSet("shared", "catalogue", "reservation", "frontend")]
     [string]$Stack,
 
     [ValidateSet("dev")]
@@ -140,7 +141,7 @@ if ($Stack -eq "frontend") {
     }
     $site = Get-OptionalParameter "/tessera/$Environment/frontend/url"
     Write-Host "Frontend live at $site" -ForegroundColor Green
-    Write-Host "(First deploy? Redeploy shared and catalogue so sign-in and API calls accept this URL.)"
+    Write-Host "(First deploy? Redeploy shared, catalogue and reservation so sign-in and API calls accept this URL.)"
     return
 }
 
@@ -151,7 +152,7 @@ if ($LASTEXITCODE -ne 0 -or -not $bucket) {
 }
 
 $overrides = @("Env=$Environment")
-if ($Stack -eq "catalogue") {
+if ($Stack -in @("catalogue", "reservation")) {
     $overrides += "AllowedOrigins=$((Get-SiteOrigins) -join ',')"
 }
 

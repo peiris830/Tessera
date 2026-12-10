@@ -1,0 +1,83 @@
+"""CatalogueClient: what each Catalogue answer turns into. No network: `fetch` is faked."""
+
+import json
+from urllib.error import URLError
+
+import pytest
+
+from app.catalogue import CatalogueClient, CatalogueUnavailableError
+from app.correlation import HEADER, set_correlation_id
+
+EVENT = {
+    "eventId": "evt-1",
+    "title": "Synthetic Jazz Night",
+    "status": "PUBLISHED",
+    "capacity": 120,
+    "startsAt": "2026-12-20T19:00:00Z",
+}
+
+
+class FakeFetch:
+    def __init__(self, status: int = 200, body: object = EVENT, error: Exception | None = None):
+        self.status, self.body, self.error = status, body, error
+        self.calls: list[tuple[str, dict[str, str]]] = []
+
+    def __call__(self, url: str, headers: dict[str, str]) -> tuple[int, bytes]:
+        self.calls.append((url, headers))
+        if self.error:
+            raise self.error
+        raw = self.body if isinstance(self.body, bytes) else json.dumps(self.body).encode()
+        return self.status, raw
+
+
+def test_reads_the_bookable_facts():
+    fetch = FakeFetch()
+
+    event = CatalogueClient("https://cat.example/", fetch).get_event("evt-1")
+
+    assert (event.event_id, event.status, event.capacity) == ("evt-1", "PUBLISHED", 120)
+    assert event.starts_at.isoformat() == "2026-12-20T19:00:00+00:00"
+    assert fetch.calls[0][0] == "https://cat.example/v1/events/evt-1"
+
+
+def test_forwards_the_correlation_id_and_sends_no_token():
+    set_correlation_id("corr-7")
+    fetch = FakeFetch()
+
+    CatalogueClient("https://cat.example", fetch).get_event("evt-1")
+
+    headers = fetch.calls[0][1]
+    assert headers[HEADER] == "corr-7"
+    assert "Authorization" not in headers  # the public route needs none
+
+
+def test_event_id_cant_change_the_url_path():
+    fetch = FakeFetch(status=404)
+
+    CatalogueClient("https://cat.example", fetch).get_event("../organisers/me/events")
+
+    assert fetch.calls[0][0] == "https://cat.example/v1/events/..%2Forganisers%2Fme%2Fevents"
+
+
+def test_404_means_no_such_event():
+    assert CatalogueClient("https://cat.example", FakeFetch(status=404)).get_event("x") is None
+
+
+@pytest.mark.parametrize(
+    "fetch",
+    [
+        FakeFetch(status=500),
+        FakeFetch(status=429),
+        FakeFetch(error=URLError("down")),
+        FakeFetch(error=TimeoutError()),
+        FakeFetch(body=b"<html>not json</html>"),
+        FakeFetch(body={**EVENT, "capacity": "lots"}),
+        FakeFetch(body={**EVENT, "capacity": 0}),
+        FakeFetch(body={**EVENT, "startsAt": "2026-12-20T19:00:00"}),  # no time zone
+        FakeFetch(body={**EVENT, "eventId": "another-event"}),
+        FakeFetch(body={"eventId": "evt-1"}),
+    ],
+)
+def test_anything_else_is_unavailable(fetch):
+    with pytest.raises(CatalogueUnavailableError):
+        CatalogueClient("https://cat.example", fetch).get_event("evt-1")

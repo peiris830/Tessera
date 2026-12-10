@@ -101,7 +101,7 @@ sequenceDiagram
   A->>C: GET /v1/events
   C-->>A: events
   A->>R: POST /v1/reservations {eventId}
-  R->>R: conditional update: held + confirmed < capacity, then held += 1
+  R->>R: transaction: if available > 0, available -= 1, held += 1, write hold
   alt sold out (condition fails)
     R-->>A: 409 Conflict
   else place available
@@ -136,7 +136,7 @@ requests cannot both pass.
 
 | Problem | Guard | Result on violation |
 |---|---|---|
-| Overselling the last place | `UpdateItem` counter with `held + confirmed < capacity` | `409 Conflict` |
+| Overselling the last place | Counter update with `available > 0` (`available` = capacity − held − confirmed), in one transaction with the hold | `409 Conflict` |
 | Duplicate ticket when SQS redelivers a message | `PutItem` with `attribute_not_exists(reservationId)` | treat as success (already issued) |
 | Double entry at the door | `UpdateItem` with `status = ISSUED` → set `USED` | `409 Conflict` |
 | Payment fails after a hold was placed | Compensation: release the hold and mark the reservation failed | error to client, capacity restored |
@@ -154,8 +154,8 @@ requests cannot both pass.
    because only the service knows who owns a record.
 4. Lambdas get **least-privilege IAM roles**: each function may access only its own table,
    queue and bus.
-5. **Service-to-service calls:** Reservation → Catalogue forwards the caller's JWT (a read any
-   signed-in user may do). Reservation → Mock Payment uses an IAM-authorised route, and
+5. **Service-to-service calls:** Reservation → Catalogue uses the public, token-less
+   `GET /v1/events/{id}` (browsing is public). Reservation → Mock Payment uses an IAM-authorised route, and
    Reservation signs requests with SigV4. Only Reservation's role may invoke it
    ([ADR 0004](adr/0004-mock-payment-iam-auth.md)).
 

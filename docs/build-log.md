@@ -1235,3 +1235,94 @@ the hour.
   dialog; sign-out.
 - **`-SkipBuild`:** the script parses; refused for `frontend`; with the current build no source
   file is newer; touching `main.py` is detected (timestamp restored afterwards).
+
+## Phase 1 – Step 6a-1: Reservation service: holds and capacity counters (code + tests)
+
+**What:** a new service, `services/reservation`, built like Catalogue (FastAPI + Mangum on
+Lambda, HTTP API with the Cognito JWT authorizer, its own DynamoDB table). Attendees can place
+a hold on one place of a published event (`POST /v1/reservations`), read and list their own
+holds, and release them. A hold lasts 10 minutes (`HoldMinutes` parameter). Not deployed yet:
+that's 6a-2.
+- **Single table, three item types:**
+  - the event's capacity **counter** (`EVENT#<id>` / `COUNTER`);
+  - an **active-hold guard** per attendee and event (`EVENT#<id>` / `ACTIVEHOLD#<sub>`);
+  - the **reservation** (`RESERVATION#<id>` / `RESERVATION`).
+
+  A sparse GSI `by-user` lists an attendee's reservations.
+- **Placing a hold** is one `TransactWriteItems` call with three conditional writes: counter
+  `available > 0 AND startsAt > now`, guard `attribute_not_exists`, reservation
+  `attribute_not_exists`. **Releasing** is the reverse transaction, conditional on the
+  reservation still being `HELD`.
+- **Counter creation (ADR 0003):** on an event's first reservation, from Catalogue's public
+  `GET /v1/events/{id}`. The client uses stdlib `urllib` with a 3 s timeout, forwards the
+  correlation ID and sends no token.
+- **Lazy expiry:**
+  - a `HELD` hold past `expiresAt` reads as `EXPIRED` straight away;
+  - its place returns when its owner reserves the same event again or releases it;
+  - background release comes in Phase 2.
+- `deploy.ps1 reservation` (gets the same CORS origins as Catalogue); `attendee3`–`attendee12`
+  added to the synthetic users for the race test.
+
+**Why:**
+- **One transaction rather than separate writes:** if the counter were updated and the Lambda
+  then crashed before writing the reservation, a place would be taken by nobody, forever. A
+  transaction makes the three writes all-or-nothing.
+- **The guard item** gives "one active hold per attendee per event" in the same transaction.
+  That stops double-clicks and place hoarding. The 409's `Location` points at the existing
+  hold, so the UI can just show it.
+- **Reservations keyed by their own ID, not by user,** so another attendee's ID returns 403
+  (the spec's ownership tests) instead of looking like it doesn't exist.
+
+**Concepts:**
+- **Condition expressions can't do arithmetic.** CLAUDE.md and the architecture doc said
+  `held + confirmed < capacity`, but DynamoDB can only compare attributes and values. The
+  counter therefore stores `available` (= capacity − held − confirmed), every write keeps it
+  in step, and the rule becomes `available > 0`. The docs and ADR 0003 are corrected.
+- **`TransactWriteItems`:** up to 100 writes, all or none, each with its own condition. When
+  it's cancelled, `CancellationReasons` gives one code per item, in order:
+  - `None`: that item was fine;
+  - `ConditionalCheckFailed`: that item's condition failed;
+  - `TransactionConflict`: another transaction was writing the same item at that moment.
+
+  The code reads the reasons to decide the answer: guard failed → `ACTIVE_HOLD_EXISTS` (or
+  free the expired old hold and retry); counter failed → read the counter to tell
+  no-counter-yet, `EVENT_STARTED` and `SOLD_OUT` apart. Transactions cost twice a normal
+  write; on-demand that's still fractions of a cent.
+- **Retry with "full jitter":** `TransactionConflict` is the expected result of many people
+  booking the same event at once. Each retry waits a random time up to 50 ms × 2^attempt, so
+  colliding requests spread out instead of colliding again. After 6 attempts the answer is
+  `503 TRY_AGAIN`.
+- **A single counter item is a hot spot.** Every booking for an event writes the same item.
+  That's correct and simple, but one item supports roughly 1,000 writes per second
+  (transactions use two units each). Fine for Tessera; sharded counters are the known next
+  step at bigger scale.
+- **IAM for transactions:** there's no separate "transaction" permission. Each item is
+  authorised as its own `UpdateItem`/`PutItem`/`DeleteItem`, so the policy lists those four
+  plus `GetItem` and `Query` on the index.
+- **Strongly consistent reads** (`ConsistentRead=True`) for the counter after a failed
+  condition and for reservations by ID. GSI queries can't be strongly consistent, so a new
+  hold can take about a second to show up in the list.
+
+**Problems hit:**
+- **The arithmetic condition** above: caught while designing the transaction, before any code.
+- **One test assumed a single failure reason:** ending an already-ended hold fails on the
+  reservation's condition *and* on the counter's (`held > 0` when held is 0). DynamoDB reports
+  every failing item, so the test now checks only the reservation reason.
+
+**Verified (local, no AWS):**
+- **110 unit tests**, using moto, a fake Catalogue and a clock the tests can move forward:
+  - every transaction is all-or-nothing, with the right reason per item;
+  - capacity 1 gives the last place exactly once;
+  - Catalogue is called once per event, and bookings keep working when it's down after
+    the first;
+  - expiry is inclusive at `expiresAt`, and an expired hold is freed when its owner reserves
+    again;
+  - a place is never returned twice; a newer hold's guard survives ending an old hold;
+  - conflicts are retried with growing jittered waits, then `503`;
+  - 403/404/401 rules and paging (including another attendee's token);
+  - template policy tests (exact IAM actions, public routes, CORS, PITR, log retention);
+  - the OpenAPI spec drift test.
+- `sam validate --lint` clean; ruff clean; `deploy.ps1` parses.
+- **Not yet run:** the e2e tests (`tests/e2e/test_reservation_api.py`: the 10-attendee race
+  for a capacity-1 event on real DynamoDB, ownership 403, release then re-book,
+  `ACTIVE_HOLD_EXISTS`). They need the new users seeded and the stack deployed (6a-2).
