@@ -14,6 +14,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from cover_photos import COVER_PHOTOS
+from pricing import band_name, price_for
 
 CITIES = [
     "London", "Manchester", "Edinburgh", "Dublin", "Paris", "Berlin", "Amsterdam", "Barcelona",
@@ -197,8 +198,9 @@ def _start(rng: random.Random, genre: Genre, now: datetime) -> datetime:
 def generate_events(count: int, seed: int = 7, now: datetime | None = None) -> list[dict[str, Any]]:
     """`count` POST /v1/events bodies (camelCase, as the API expects), soonest first.
 
-    Each body has a `coverPhotoId` from its genre's curated list (cover_photos.py). It's picked
-    by position, not with the random generator, so covers don't change the events themselves.
+    Each body has a `coverPhotoId` from its genre's curated list (cover_photos.py) and a `price`
+    from pricing.py (genre band, city currency). Both come from the position, not the random
+    generator, so they don't change the events themselves.
     """
     rng = random.Random(seed)
     now = now or datetime.now(UTC)
@@ -214,14 +216,16 @@ def generate_events(count: int, seed: int = 7, now: datetime | None = None) -> l
         venue = rng.choice(kind.name_templates).format(**names)
         names["venue"] = venue
         low, high = kind.capacity
+        title = rng.choice(genre.titles).format(**names)
         events.append(
             {
-                "title": rng.choice(genre.titles).format(**names),
+                "title": title,
                 "description": rng.choice(genre.descriptions).format(**names),
                 "venue": {"name": venue, "city": city},
                 "startsAt": _start(rng, genre, now).isoformat().replace("+00:00", "Z"),
                 "capacity": round(rng.randint(low, high), -1),
                 "coverPhotoId": photos[(i // len(genre_names)) % len(photos)],
+                "price": price_for(f"seed-{seed}-{i}", band_name(genre_name, title), city),
             }
         )
     return sorted(events, key=lambda e: e["startsAt"])

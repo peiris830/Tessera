@@ -22,7 +22,8 @@ Gateway before the Lambda runs. No CORS: browsers never call it.
 
 Charge body: `{"reservationId", "amountMinor", "currency", "paymentMethod"}`. Amounts are
 integers in the currency's smallest unit (`2500` GBP = 25.00, `2500` JPY = ¥2,500); currencies
-`GBP`, `EUR`, `USD`, `CAD`, `AUD`, `SGD`, `JPY`, `LKR`, `ZAR` (the same list as Catalogue).
+`GBP`, `EUR`, `USD`, `CAD`, `AUD`, `SGD`, `JPY`, `LKR`, `ZAR`; `amountMinor` 1 to 100,000,000.
+Currencies and the upper limit match Catalogue's `Price` (checked by `tests/contracts`).
 
 ## Test payment methods
 

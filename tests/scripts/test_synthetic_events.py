@@ -4,9 +4,15 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from cover_photos import COVER_PHOTOS
+from pricing import CITY_CURRENCY
 from synthetic_events import CITIES, GENRES, generate_events
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+FIRST_THREE_TITLES = [  # generate_events(60, now=NOW), recorded before prices were added
+    "Applied ML in Practice",
+    "Mei Hartley \u2013 Work in Progress",
+    "Harbour Chamber Orchestra Plays A Night at the Opera",
+]
 
 
 def test_same_seed_gives_the_same_events():
@@ -23,6 +29,7 @@ def test_events_are_valid_api_bodies():
             "startsAt",
             "capacity",
             "coverPhotoId",
+            "price",
         }
         assert 1 <= len(event["title"]) <= 200
         assert len(event["description"]) <= 5000
@@ -58,12 +65,19 @@ def test_every_genre_has_cover_photos_with_valid_ids():
     assert len(all_ids) == len(set(all_ids))
 
 
-def test_covers_vary_and_dont_change_the_events_themselves():
+def test_covers_vary():
     events = generate_events(len(GENRES) * 4, now=NOW)
-    without = [{k: v for k, v in e.items() if k != "coverPhotoId"} for e in events]
 
     assert len({e["coverPhotoId"] for e in events}) == len(events)  # no repeats in 28 events
-    assert without == [  # same events as before covers existed (photo picked by position)
-        {k: v for k, v in e.items() if k != "coverPhotoId"}
-        for e in generate_events(len(GENRES) * 4, now=NOW)
-    ]
+
+
+def test_prices_use_the_city_currency_and_dont_use_the_random_generator():
+    events = generate_events(60, now=NOW)
+
+    for event in events:
+        assert event["price"]["currency"] == CITY_CURRENCY[event["venue"]["city"]]
+        assert 0 <= event["price"]["amountMinor"] <= 100_000_000
+    assert sum(e["price"]["amountMinor"] == 0 for e in events) < len(events) / 4  # mostly paid
+    # Titles, dates and venues are exactly what the random generator gave before prices existed:
+    # the price comes from the position, so adding it didn't reshuffle the seeded events.
+    assert [e["title"] for e in events[:3]] == FIRST_THREE_TITLES

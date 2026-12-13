@@ -122,6 +122,15 @@ def test_key_reused_with_a_different_body_is_refused(payments):
     assert response.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
 
 
+def test_charges_up_to_the_highest_price_catalogue_allows(payments):
+    # A Colombo summit costs LKR 180,000 = 18,000,000 cents; the limit is Catalogue's 100,000,000.
+    accepted = charge(payments, body(amountMinor=100_000_000, currency="LKR"), new_key())
+    refused = charge(payments, body(amountMinor=100_000_001, currency="LKR"), new_key())
+
+    assert accepted.status_code == 201, accepted.text
+    assert refused.status_code == 422
+
+
 def test_declined(payments):
     response = charge(payments, body("pm_declined"), new_key())
 

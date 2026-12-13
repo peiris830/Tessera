@@ -323,17 +323,21 @@ README.md                overview, prerequisites, config variable names, deploy/
       (Service Quotas); Catalogue client retries once on 429/502/503/504/timeout;
       counter-creation `TransactionConflictException` → `ItemBusyError` → backoff + retry (was
       a 500); synthetic users reseeded, events reseeded; detail banner 21:9
-  - [ ] 6b: Mock Payment service (IAM auth, SigV4, test payment methods, idempotency, refunds)
+  - [x] 6b: Mock Payment service (IAM auth, SigV4, test payment methods, idempotency, refunds)
     - [x] 6b-1 (deployed as tessera-dev-mock-payment; 59 unit tests, 8 e2e pass incl. unsigned
       403 and pm_timeout lookup; TTL enabled): `services/mock-payment` (`payments.py` claim →
       act → record in one transaction, `repository.py`, `routes.py`), IAM-only template,
       `deploy.ps1 mock-payment`, `tests/e2e/test_mock_payment_api.py` (httpx + botocore SigV4)
-    - [ ] 6b-2: event price in Catalogue
+    - [x] 6b-2: event price in Catalogue
       - [x] 6b-2a (deployed: Catalogue, Mock Payment, frontend; 165 Catalogue + 59 Mock
         Payment + 101 Vitest tests, repo suite 60 incl. e2e PRICE_LOCKED): `Price`/`Currency` models, `PRICE_LOCKED`, `PRICE_REQUIRED`, Mock Payment
         currencies, `tests/contracts` (same currency list in both specs), `lib/money.ts`, form
         price fields, price on Browse/detail/organiser table, e2e bodies with prices
-      - [ ] 6b-2b: seed prices, backfill existing events (seeding fails until then: price required)
+      - [x] 6b-2b (backfill run on dev: 25 events priced; 203 script/contract tests, repo suite
+        257 incl. e2e): `scripts/pricing.py` (genre bands in pounds, city currency, fixed rates,
+        box-office rounding, SHA-256 of the key → stable price) used by the seed generator and
+        `scripts/backfill_prices.py`; Mock Payment's max `amountMinor` raised 10M → 100M to
+        match Catalogue (an LKR summit is 18M), contract test `tests/contracts/test_prices.py`
   - [ ] 6c: confirm + compensation + `IssueTicket` SQS queue (+DLQ)
   - [ ] 6d: Ticketing service (SQS consumer, idempotent issuance, get tickets, scan)
   - [ ] 6e: frontend reserve → pay → ticket flow, My tickets, staff scan page

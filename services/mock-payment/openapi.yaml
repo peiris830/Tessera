@@ -255,7 +255,7 @@ components:
           - 3f6c1d2e-5b7a-4c1e-9d0f-1a2b3c4d5e6f
         amountMinor:
           type: integer
-          maximum: 10000000.0
+          maximum: 100000000.0
           minimum: 1.0
           title: Amountminor
           examples:

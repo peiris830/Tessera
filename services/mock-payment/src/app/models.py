@@ -57,7 +57,7 @@ class ChargeRequest(BaseModel):
     reservationId: str = Field(
         pattern=ID_PATTERN, examples=["3f6c1d2e-5b7a-4c1e-9d0f-1a2b3c4d5e6f"]
     )
-    amountMinor: int = Field(ge=1, le=10_000_000, examples=[2500])
+    amountMinor: int = Field(ge=1, le=100_000_000, examples=[2500])
     currency: Currency
     paymentMethod: TestMethod
 

@@ -1446,7 +1446,7 @@ Deployed: Catalogue, Mock Payment, frontend.
   `Intl.NumberFormat(...).resolvedOptions().maximumFractionDigits` instead of keeping a table,
   and rounds when converting (`19.99 * 100` is `1998.9999…` in floating point).
 - **A contract test between services:** Catalogue and Mock Payment can't share code, so
-  `tests/contracts/test_currencies.py` compares the `Currency` enums in their generated
+  `tests/contracts/test_prices.py` compares the `Currency` enums in their generated
   OpenAPI specs. A currency one sells in and the other can't charge would fail the build.
 
 **Verified:**
@@ -1457,3 +1457,52 @@ Deployed: Catalogue, Mock Payment, frontend.
   the hosted site serves the new build; no errors in the Catalogue log.
 - Known until 6b-2b: existing events show "Price not set" and `seed_events.py` can't create
   events (no price yet).
+
+## Phase 1 – Step 6b-2b: seed prices and a backfill for existing events
+
+**What:** synthetic events get realistic prices again, and the 25 events already in dev were
+given prices in place by a one-off backfill, keeping their IDs. Mock Payment's amount limit now
+matches Catalogue's.
+
+**Design (agreed):**
+- One set of pricing rules, `scripts/pricing.py`, used by both the seed generator and the
+  backfill: a price band per genre in pounds (comedy 12–35, rock 25–90, tech summits 150–450,
+  food festivals and tech meetups often free), the currency from the venue's city (GBP for an
+  unknown city), rough fixed rates to make the amount look local (never used for accounting),
+  then rounding to steps a box office would use (12.50, 45, ¥5,000, LKR 500).
+- The price is a function of a key: the event ID in the backfill, the seed position in the
+  generator. So the generator's random sequence is untouched (titles and dates are exactly as
+  before; a test pins the first three titles) and a backfill rerun would pick the same prices.
+- Stored events don't record their genre, so the backfill recovers the band from the title's
+  keywords ("Summit", "Comedy Night", "by Candlelight"…); a test formats every genre's title
+  templates with random names and checks the guess. Titles that match nothing use a general band.
+- The backfill writes the table directly (there is deliberately no API to price a published
+  event: `PRICE_LOCKED`), dev only, with `--dry-run`. Each `UpdateItem` has
+  `ConditionExpression: attribute_exists(eventId) AND attribute_not_exists(price)`: it never
+  replaces a price set since the scan, never recreates a deleted event (an `UpdateItem` on a
+  missing key would otherwise create a new item), and a rerun changes nothing. `updatedAt` is
+  left alone: no one edited the event.
+
+**Concepts:**
+- **Stable pseudo-random values:** Python's `hash()` of a string is salted per process
+  (`PYTHONHASHSEED`), so it would give a different price on every run. SHA-256 of the key,
+  read as two numbers in [0, 1), gives "random-looking but always the same".
+- **Limits are part of a contract too:** Catalogue allowed prices up to 100,000,000 minor units
+  but Mock Payment charged at most 10,000,000. A Colombo tech summit (LKR 180,000 =
+  18,000,000 cents) could be published but never paid for. Mock Payment now accepts up to
+  100,000,000, and the contract test (renamed `tests/contracts/test_prices.py`) compares the
+  `maximum` of both specs as well as the currency lists.
+
+**Problems hit:**
+- Previewing the prices crashed on "Brahms & Dvořák": a Windows console using cp1252 can't
+  encode `ř`. The backfill prints every title, so it now reconfigures stdout with
+  `errors="replace"`.
+
+**Verified:**
+- 203 script and contract tests (pricing bands for every band × city, round amounts, stable
+  per key, band recovered from generated titles, backfill planning, generator unchanged apart
+  from prices); 59 Mock Payment unit tests; ruff clean.
+- Dry run on dev listed 25 events, all unpriced, with sensible prices; Mock Payment deployed
+  (function update only); backfill run; a second dry run found 0 without a price; the public
+  API returns the prices. Repo suite 257 passed, including a new e2e charge of LKR 1,000,000.00
+  (the new limit) and a 422 one unit above it.

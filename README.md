@@ -83,7 +83,9 @@ $env:AWS_PROFILE = "tessera-dev"          # after: aws login --profile tessera-d
 python scripts/seed_users.py              # synthetic users @example.com: 12 named attendees
                                           # (e.g. amara.okafor), 2 organisers, 1 staff
 python scripts/seed_events.py             # ~25 realistic synthetic events via the API, Unsplash covers
-                                          # on published ones (--replace, --delete, --no-covers)
+                                          # on published ones, prices in the city's currency
+                                          # (--replace, --delete, --no-covers)
+python scripts/backfill_prices.py --dry-run   # price events created before prices (dev, one-off)
 pytest                                    # tests/scripts (unit) + tests/e2e against the deployed dev environment
 python scripts/seed_users.py --delete     # remove the users and their password parameter
 ```

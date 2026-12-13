@@ -57,6 +57,7 @@ the change → `409`. Identity comes only from API Gateway's verified JWT claims
 - [x] 5c: `to` date bound on browse (key range on `by-status-start`, pinned in the page token)
 - [x] 5e-1: Unsplash cover photos: search proxy, `coverPhotoId` / `cover` on events
 - [x] 6b-2a: `price` on events (required on create, locked once published)
+- [x] 6b-2b: seeded events have prices; existing dev events priced by `scripts/backfill_prices.py`
 
 ## Data model (`events` table)
 

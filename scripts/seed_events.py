@@ -10,6 +10,8 @@ Events are created and published through the API (so validation and ownership ru
 for a real organiser); a few stay drafts. The API has no delete endpoint, so removal deletes
 the organisers' items from the dev table directly. Needs the users from seed_users.py.
 
+Every event gets a price from pricing.py (genre band, the city's currency).
+
 Published events get an Unsplash cover photo (from cover_photos.py). Each costs about 2 of the
 app's 50 hourly Unsplash API calls (photo lookup + download ping), only while seeding: showing
 the photos later uses Unsplash's image CDN, not the API. If Unsplash refuses (hourly limit,
