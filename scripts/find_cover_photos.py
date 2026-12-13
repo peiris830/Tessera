@@ -3,7 +3,7 @@
     $env:AWS_PROFILE = "tessera-dev"
     python scripts/find_cover_photos.py            # one search per genre (7 Unsplash calls)
 
-Searches through the dev Catalogue API as organiser1 (the same organiser-only proxy the
+Searches through the dev Catalogue API as the synthetic organiser (the same organiser-only proxy the
 frontend uses), so the Unsplash key stays in SSM. Run it only when the list needs refreshing:
 the seed script itself never searches.
 """
@@ -12,7 +12,7 @@ import sys
 
 import boto3
 import httpx
-from synthetic_users import get_password, load_config, sign_in
+from synthetic_users import ORGANISER, get_password, load_config, sign_in
 
 QUERIES = {
     "jazz": "jazz club",
@@ -37,7 +37,7 @@ def main() -> int:
     api_url = ssm.get_parameter(Name=f"/tessera/{config.env}/catalogue/api-url")["Parameter"][
         "Value"
     ]
-    token = sign_in(cognito, config, "organiser1@example.com", password)["AccessToken"]
+    token = sign_in(cognito, config, ORGANISER, password)["AccessToken"]
 
     with httpx.Client(base_url=api_url, timeout=15) as http:
         for genre, query in QUERIES.items():

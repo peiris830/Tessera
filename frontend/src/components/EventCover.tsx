@@ -12,6 +12,11 @@ interface EventCoverProps {
   /** CSS size of the cover box. */
   width: number | string
   height: number
+  /**
+   * Width / height of a photo (e.g. 21 / 9). The photo box then keeps this shape at any width,
+   * and `height` applies only to the mosaic fallback.
+   */
+  aspectRatio?: number
   /** CSS pixel width to request from the CDN when `width` isn't a number (e.g. '100%'). */
   imageWidth?: number
   radius?: number | string
@@ -34,6 +39,7 @@ export function EventCover({
   cover,
   width,
   height,
+  aspectRatio,
   imageWidth,
   radius = 'var(--mantine-radius-md)',
   muted = false,
@@ -52,15 +58,18 @@ export function EventCover({
     )
   }
   const requestWidth = typeof width === 'number' ? width : (imageWidth ?? 800)
+  // Ask the CDN for the box's exact shape, so the photo is cropped once (centred), not twice.
+  const requestHeight = aspectRatio ? requestWidth / aspectRatio : height
+  const size = aspectRatio ? { width, aspectRatio } : { width, height }
   return (
     <div
       className={classes.cover}
       data-testid="photo-cover"
-      style={{ width, height, borderRadius: radius, backgroundColor: photo.color }}
+      style={{ ...size, borderRadius: radius, backgroundColor: photo.color }}
     >
       <img
         className={classes.image}
-        src={coverImageUrl(photo.url, requestWidth, height)}
+        src={coverImageUrl(photo.url, requestWidth, requestHeight)}
         alt={describe ? photo.alt || 'Event cover photo' : ''}
         loading="lazy"
         decoding="async"

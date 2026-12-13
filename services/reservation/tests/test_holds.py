@@ -19,7 +19,7 @@ from app.holds import (
     SoldOutError,
 )
 from app.models import ReservationStatus
-from app.repository import TRANSACTION_CONFLICT, TransactionCancelledError
+from app.repository import TRANSACTION_CONFLICT, ItemBusyError, TransactionCancelledError
 from tests.conftest import HOLD
 
 
@@ -43,6 +43,30 @@ class ConflictingRepo:
     def end_hold(self, reservation, status, at):
         self._maybe_conflict()
         return self._repo.end_hold(reservation, status, at)
+
+    def __getattr__(self, name):
+        return getattr(self._repo, name)
+
+
+class RacedCounterCreation:
+    """Wraps the real repository: the first create_counter loses a race the way DynamoDB
+    reports it when the winner's hold transaction already holds the new counter: the winner's
+    counter exists, and this put is rejected with a transaction conflict."""
+
+    def __init__(self, repo, winner_capacity: int, winner_holds=None) -> None:
+        self._repo = repo
+        self._winner_capacity = winner_capacity
+        self._winner_holds = winner_holds  # optional: the winner's hold, run during the race
+        self.raced = False
+
+    def create_counter(self, event_id, capacity, starts_at):
+        if not self.raced:
+            self.raced = True
+            self._repo.create_counter(event_id, self._winner_capacity, starts_at)
+            if self._winner_holds:
+                self._winner_holds(event_id)
+            raise ItemBusyError()
+        return self._repo.create_counter(event_id, capacity, starts_at)
 
     def __getattr__(self, name):
         return getattr(self._repo, name)
@@ -257,3 +281,29 @@ def test_backoff_grows_but_stays_jittered(repo, catalogue, clock):
     assert len(sleeps) == MAX_ATTEMPTS
     for attempt, wait in enumerate(sleeps):
         assert 0 <= wait <= 0.05 * 2**attempt
+
+
+def test_losing_the_counter_creation_race_retries_the_hold(repo, catalogue, clock):
+    sleeps: list[float] = []
+    raced = RacedCounterCreation(repo, winner_capacity=5)
+    service = HoldService(raced, catalogue, HOLD, clock=clock, sleep=sleeps.append)
+    event_id = catalogue.add()
+
+    reservation = service.place(event_id, "att-1")
+
+    assert raced.raced and reservation.status == ReservationStatus.HELD
+    assert len(sleeps) == 1  # backed off once, then the hold went through
+    assert repo.get_counter(event_id).held == 1
+
+
+def test_losing_the_counter_race_for_the_last_place_is_sold_out(repo, catalogue, clock):
+    winner = HoldService(repo, catalogue, HOLD, clock=clock, sleep=lambda _: None)
+    raced = RacedCounterCreation(
+        repo, winner_capacity=1, winner_holds=lambda event_id: winner.place(event_id, "att-2")
+    )
+    service = HoldService(raced, catalogue, HOLD, clock=clock, sleep=lambda _: None)
+    event_id = catalogue.add()
+
+    with pytest.raises(SoldOutError):
+        service.place(event_id, "att-1")
+    assert repo.get_counter(event_id).held == 1

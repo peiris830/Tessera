@@ -4,8 +4,9 @@
     python scripts/seed_users.py            # create/repair users; safe to re-run
     python scripts/seed_users.py --delete   # remove the users and the password parameter
 
-Idempotent: re-running fixes passwords and group membership instead of failing. No emails
-are sent (MessageAction=SUPPRESS), and the password is never printed.
+Idempotent: re-running fixes passwords and group membership instead of failing, and removes
+retired accounts (RETIRED_EMAILS). No emails are sent (MessageAction=SUPPRESS), and the
+password is never printed.
 """
 
 import argparse
@@ -14,6 +15,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 from synthetic_users import (
+    RETIRED_EMAILS,
     USERS,
     SyntheticUser,
     create_password,
@@ -57,15 +59,20 @@ def ensure_user(cognito: Any, pool_id: str, user: SyntheticUser, password: str) 
     return outcome
 
 
+def delete_user(cognito: Any, pool_id: str, email: str) -> bool:
+    """Delete one user; False if it didn't exist."""
+    try:
+        cognito.admin_delete_user(UserPoolId=pool_id, Username=email)
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "UserNotFoundException":
+            raise
+        return False
+    return True
+
+
 def delete_all(cognito: Any, ssm: Any, pool_id: str, env: str) -> None:
-    for user in USERS:
-        try:
-            cognito.admin_delete_user(UserPoolId=pool_id, Username=user.email)
-            print(f"deleted  {user.email}")
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] != "UserNotFoundException":
-                raise
-            print(f"absent   {user.email}")
+    for email in (*(u.email for u in USERS), *RETIRED_EMAILS):
+        print(f"{'deleted' if delete_user(cognito, pool_id, email) else 'absent':<8} {email}")
     try:
         ssm.delete_parameter(Name=password_parameter(env))
         print(f"deleted  {password_parameter(env)}")
@@ -97,7 +104,11 @@ def main() -> None:
 
     for user in USERS:
         outcome = ensure_user(cognito, config.user_pool_id, user, password)
-        print(f"{outcome:<8} {user.email:<26} group={user.group}")
+        print(f"{outcome:<8} {user.email:<30} group={user.group}")
+
+    for email in RETIRED_EMAILS:
+        if delete_user(cognito, config.user_pool_id, email):
+            print(f"retired  {email}")
 
 
 if __name__ == "__main__":

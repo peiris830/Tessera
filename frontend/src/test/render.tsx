@@ -18,8 +18,8 @@ export function fakeSession(as?: { email?: string; roles: Role[] }, status?: Ses
   }
 }
 
-export const organiser = () => fakeSession({ email: 'organiser1@example.com', roles: ['organiser'] })
-export const attendee = () => fakeSession({ email: 'attendee1@example.com', roles: ['attendee'] })
+export const organiser = () => fakeSession({ email: 'maya.patel@example.com', roles: ['organiser'] })
+export const attendee = () => fakeSession({ email: 'amara.okafor@example.com', roles: ['attendee'] })
 
 /**
  * Render with the real providers, a session, a fake Catalogue API (sample events by default)

@@ -5,7 +5,7 @@ moment, on real DynamoDB, through API Gateway and Lambda. Exactly one may win. T
 doesn't exist before the race, so the "two first bookings create the counter" race (ADR 0003)
 is exercised too.
 
-Creates one event through Catalogue (as organiser1); afterwards the event, its counter, guards
+Creates one event through Catalogue (as ORGANISER); afterwards the event, its counter, guards
 and reservations are deleted from both tables (dev only).
 """
 
@@ -19,11 +19,15 @@ from typing import Any
 import httpx
 import pytest
 from boto3.dynamodb.conditions import Key
-from synthetic_users import RACE_ATTENDEES, PlatformConfig, sign_in
+from synthetic_users import (
+    ATTENDEE,
+    ORGANISER,
+    OTHER_ATTENDEE,
+    RACE_ATTENDEES,
+    PlatformConfig,
+    sign_in,
+)
 
-ORGANISER = "organiser1@example.com"
-ATTENDEE = "attendee1@example.com"
-OTHER_ATTENDEE = "attendee2@example.com"
 RACERS = tuple(email for email in RACE_ATTENDEES if email not in (ATTENDEE, OTHER_ATTENDEE))
 
 

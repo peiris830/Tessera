@@ -79,6 +79,11 @@ class TransactionCancelledError(Exception):
         return TRANSACTION_CONFLICT in self.reasons
 
 
+class ItemBusyError(Exception):
+    """A single-item write hit an item that another request's transaction is using
+    (TransactionConflictException). Safe to retry after a short wait."""
+
+
 class ReservationRepository:
     def __init__(self, table: Any) -> None:
         self._table = table  # a boto3 DynamoDB Table resource
@@ -105,7 +110,9 @@ class ReservationRepository:
 
     def create_counter(self, event_id: str, capacity: int, starts_at: datetime) -> None:
         """Create the counter unless it exists (ADR 0003). If two first bookings race, one put
-        wins and the other's failed condition is ignored: either way the counter now exists."""
+        wins and the other's failed condition is ignored: either way the counter now exists.
+        If the winner's hold transaction is already using the item, DynamoDB rejects the put
+        with a transaction conflict instead: raised as ItemBusyError."""
         try:
             self._table.put_item(
                 Item={
@@ -120,7 +127,10 @@ class ReservationRepository:
                 ConditionExpression="attribute_not_exists(PK)",
             )
         except ClientError as exc:
-            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            code = exc.response["Error"]["Code"]
+            if code == "TransactionConflictException":
+                raise ItemBusyError() from exc
+            if code != "ConditionalCheckFailedException":
                 raise
 
     # ---------------------------------------------------------------- holds

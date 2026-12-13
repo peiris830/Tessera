@@ -20,6 +20,7 @@ import dayjs from 'dayjs'
 import { useCallback, useState } from 'react'
 import { ApiRequestError, type Cover, type Event } from '../../api/catalogue'
 import { EventCover } from '../../components/EventCover'
+import { HERO_ASPECT_RATIO, HERO_MAX_WIDTH } from '../../components/coverSizes'
 import { EventStatusBadge } from '../events/EventStatusBadge'
 import { CoverPicker } from './CoverPicker'
 import { fieldError, type FormValues, toCreateBody, toFormValues, toUpdateBody } from './formMapping'
@@ -139,9 +140,10 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
               cover={cover}
               cols={16}
               rows={3}
-              width="100%"
-              height={cover ? 220 : 120}
-              imageWidth={900}
+              width={cover ? `min(100%, ${HERO_MAX_WIDTH}px)` : '100%'}
+              height={120}
+              aspectRatio={HERO_ASPECT_RATIO}
+              imageWidth={HERO_MAX_WIDTH}
               credit
               describe
             />

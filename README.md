@@ -79,8 +79,8 @@ code changed since), so the function isn't updated needlessly.
 ```powershell
 py -3.12 -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -r requirements-dev.txt
 $env:AWS_PROFILE = "tessera-dev"          # after: aws login --profile tessera-dev
-python scripts/seed_users.py              # synthetic users @example.com: attendee1-12 (3-12 for
-                                          # the reservation race test), organiser1/2, staff1
+python scripts/seed_users.py              # synthetic users @example.com: 12 named attendees
+                                          # (e.g. amara.okafor), 2 organisers, 1 staff
 python scripts/seed_events.py             # ~25 realistic synthetic events via the API, Unsplash covers
                                           # on published ones (--replace, --delete, --no-covers)
 pytest                                    # tests/scripts (unit) + tests/e2e against the deployed dev environment

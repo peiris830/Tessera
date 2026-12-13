@@ -3,6 +3,7 @@ import { IconCalendar, IconMapPin, IconTicket, IconUsers } from '@tabler/icons-r
 import type { ReactNode } from 'react'
 import type { Event } from '../../api/catalogue'
 import { EventCover } from '../../components/EventCover'
+import { HERO_ASPECT_RATIO, HERO_MAX_WIDTH } from '../../components/coverSizes'
 import { formatEventDateTime } from '../../lib/datetime'
 import { EventStatusBadge } from './EventStatusBadge'
 
@@ -26,15 +27,16 @@ function Fact({ icon, label, children }: { icon: ReactNode; label: string; child
 export function EventDetail({ event }: { event: Event }) {
   return (
     <Stack gap="lg">
-      {/* A photo gets a taller banner with its credit on it; the mosaic stays a strip. */}
+      {/* A photo gets a banner with its credit on it; the mosaic stays a strip. */}
       <EventCover
         eventId={event.eventId}
         cover={event.cover}
         cols={16}
         rows={3}
-        width="100%"
-        height={event.cover ? 220 : 120}
-        imageWidth={900}
+        width={event.cover ? `min(100%, ${HERO_MAX_WIDTH}px)` : '100%'}
+        height={120}
+        aspectRatio={HERO_ASPECT_RATIO}
+        imageWidth={HERO_MAX_WIDTH}
         muted={event.status === 'CANCELLED'}
         credit
         describe

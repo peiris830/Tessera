@@ -166,7 +166,7 @@ README.md                overview, prerequisites, config variable names, deploy/
   (no scans, no OpenSearch); "Load more" paging; seed data = realistic synthetic events
   (`scripts/seed_events.py`: real cities, fictional venues/performers, genre templates,
   evening/weekend times, drafts (a cancelled one once a cancel endpoint exists), deterministic, `--count`, `--delete`,
-  created through the real API as organiser1/2). Real event APIs rejected (terms, would
+  created through the real API as the two synthetic organisers). Real event APIs rejected (terms, would
   mislead visitors, synthetic-data rule).
 - 5d (agreed): load all of the organiser's events automatically (100/page, cap 1,000) so
   counts/filters are exact; wait for the server on save/publish (no optimistic updates);
@@ -188,8 +188,8 @@ README.md                overview, prerequisites, config variable names, deploy/
   calls per published event, only when seeding; `--no-covers`; on rate limit keep mosaics +
   warn). Split: 5e-1 backend + deploy, 5e-2 frontend + seed.
 - 5e-2 (agreed): `EventCover` (photo via Unsplash CDN size params, dominant colour while
-  loading, mosaic if none or on error) everywhere covers show; detail hero = ~220px banner
-  with credit pill on it (mosaic events keep the 120px strip); form starts with a preview
+  loading, mosaic if none or on error) everywhere covers show; detail hero = 21:9 banner
+  (max 1,100px wide, CDN crop in the same shape) with credit pill on it (mosaic events keep the 120px strip); form starts with a preview
   banner + Choose/Remove photo; picker opens searching the title (1 call, cached), editable.
 - 5f (agreed): frontend hosting in its own stack `infra/frontend` (`tessera-<env>-frontend`):
   private S3 bucket + CloudFront Origin Access Control, default `*.cloudfront.net` domain,
@@ -214,7 +214,10 @@ README.md                overview, prerequisites, config variable names, deploy/
   `/v1/reservations`, GET `/v1/reservations/{id}`, POST `/v1/reservations/{id}/release`;
   `attendee` group only. Counter created from Catalogue's public `GET /v1/events/{id}` (no
   token needed now browsing is public). Race test: e2e with capacity 1 and ~10 attendees
-  (`attendee3`–`attendee12@example.com` added to the synthetic users).
+  (10 more synthetic attendees added).
+- Synthetic users have made-up names: attendees `amara.okafor`, `liam.chen` + 10 more,
+  organisers `maya.patel`, `daniel.okoro`, staff `jonas.berg` (all `@example.com`; groups in
+  `scripts/synthetic_users.py` and Cognito). seed_users.py deletes the old numbered accounts.
 ## Current status
 - [x] Phase 1 – Step 1: repo scaffold + architecture diagram (docs/architecture.md, ADR 0001)
 - [x] Open architecture questions resolved as ADRs 0002–0004
@@ -280,14 +283,18 @@ README.md                overview, prerequisites, config variable names, deploy/
       hosted URL incl. the 5d console checks): `deploy.ps1 <service> -SkipBuild` reuses the last
       build for settings-only deploys (refused if src/ or template.yaml is newer)
 - [ ] Phase 1 – Step 6: reserve → pay → ticket
-  - [ ] 6a: Reservation service: holds with capacity counter, release, lazy expiry, race test
+  - [x] 6a: Reservation service: holds with capacity counter, release, lazy expiry, race test
     - [x] 6a-1 (110 unit tests, cfn-lint clean; not deployed): `services/reservation`
       (`holds.py` retry loop + lazy expiry, `repository.py` hold/end-hold transactions,
       `catalogue.py` client), template (table + `by-user` GSI, Lambda, HTTP API, SSM
-      `/tessera/<env>/reservation/api-url`), `deploy.ps1 reservation`, attendee3–12,
+      `/tessera/<env>/reservation/api-url`), `deploy.ps1 reservation`, 10 more attendees,
       `tests/e2e/test_reservation_api.py`; counter stores `available` (no arithmetic in
       condition expressions; docs + ADR 0003 corrected)
-    - [ ] 6a-2: seed the new users, deploy, run the e2e race test
+    - [x] 6a-2 (deployed as tessera-dev-reservation; 122 unit tests, 45 e2e pass, race test
+      5/5 on its own: 1 winner + 9 SOLD_OUT): Lambda concurrency quota raised 10 → 1,000
+      (Service Quotas); Catalogue client retries once on 429/502/503/504/timeout;
+      counter-creation `TransactionConflictException` → `ItemBusyError` → backoff + retry (was
+      a 500); synthetic users reseeded, events reseeded; detail banner 21:9
   - [ ] 6b: Mock Payment service (IAM auth, SigV4, configurable delay/failure)
   - [ ] 6c: confirm + compensation + `IssueTicket` SQS queue (+DLQ)
   - [ ] 6d: Ticketing service (SQS consumer, idempotent issuance, get tickets, scan)

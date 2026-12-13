@@ -1326,3 +1326,51 @@ that's 6a-2.
 - **Not yet run:** the e2e tests (`tests/e2e/test_reservation_api.py`: the 10-attendee race
   for a capacity-1 event on real DynamoDB, ownership 403, release then re-book,
   `ACTIVE_HOLD_EXISTS`). They need the new users seeded and the stack deployed (6a-2).
+
+## Phase 1 – Step 6a-2: Reservation deployed, race test on real DynamoDB
+
+**What:** deployed `tessera-dev-reservation` (table, Lambda, HTTP API, log groups, SSM URL),
+reseeded the synthetic users and events, and ran the e2e tests against the live APIs. The race
+test found two real problems, both fixed and redeployed.
+
+**Problem 1: the account could run only 10 Lambdas at once.**
+- In the first race run, 10 racers started 10 Reservation Lambdas, and Catalogue's Lambda
+  (the capacity lookup on an event's first booking) had no slot left. API Gateway's access log:
+  `"status":"503", "integrationError":"The Lambda function is being throttled."`
+- New AWS accounts often get a concurrency quota of 10 instead of the default 1,000. Raised it
+  with Service Quotas (`aws service-quotas request-service-quota-increase --service-code lambda
+  --quota-code L-B99A9384 --desired-value 1000`): free, approved by email within a day.
+- **Concept, quotas:** every AWS limit has a service code + quota code; some are adjustable on
+  request. Worth checking before load tests.
+- The Catalogue client now also retries once (after a random 0.2–0.5 s) on 429/502/503/504,
+  connection errors and timeouts. Worst case 3 + 0.5 + 3 s, inside the Lambda's 10 s. 404 and
+  500 are definite answers and aren't retried.
+
+**Problem 2: a 500 when racers create the counter together.**
+- Run on its own (so all 10 racers are an event's first bookings), the test gave 3 × 500.
+  The traceback: `TransactionConflictException ... when calling the PutItem operation:
+  Transaction is ongoing for the item`.
+- Several racers found no counter and tried to create it. One created it and started its hold
+  transaction on it; the others' plain `PutItem` was rejected because **a non-transactional
+  write to an item that a transaction is using fails with a conflict**, not with the
+  `ConditionalCheckFailed` the code expected.
+- Fix: `create_counter` raises `ItemBusyError` for that error; the hold loop backs off and
+  retries like any other conflict, and the retry then gets the place or `SOLD_OUT`.
+- moto doesn't model in-flight transactions, so this only showed up on real DynamoDB: the
+  reason the race runs as an e2e test.
+- Overselling never happened, even in the failing runs: exactly one 201 every time.
+
+**Also in this step:**
+- Synthetic users have made-up names (attendees `amara.okafor`, `liam.chen` + 10 more,
+  organisers `maya.patel`, `daniel.okoro`, staff `jonas.berg`); the e2e tests import them from
+  `scripts/synthetic_users.py`. Events were deleted (`seed_events.py --delete`) before the old
+  organiser accounts, since events are owned by the organiser's Cognito `sub`, then reseeded.
+- Event detail banner: a fixed 220px height on a wide pane cropped photos to a sliver (and
+  stretched a 900px image). Now a 21:9 box, max 1,100px wide, and the CDN crop is requested in
+  the same shape, so the photo is cropped once and stays sharp.
+
+**Verified:**
+- 122 Reservation unit tests (new: Catalogue retry cases, counter-creation race → place or
+  `SOLD_OUT`, `ItemBusyError` mapping); 89 Vitest tests; ruff, tsc, oxlint clean.
+- e2e: 45/45. The race test alone 5/5: 1 winner and 9 `SOLD_OUT` each time; 0 unhandled errors
+  and 0 Catalogue failures in the Lambda logs.

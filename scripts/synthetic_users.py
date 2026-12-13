@@ -19,14 +19,42 @@ class SyntheticUser:
     group: str
 
 
+ATTENDEE = "amara.okafor@example.com"
+OTHER_ATTENDEE = "liam.chen@example.com"  # "someone else's reservation" cases
+ORGANISER = "maya.patel@example.com"
+OTHER_ORGANISER = "daniel.okoro@example.com"  # "not your event" cases
+STAFF = "jonas.berg@example.com"
+
+# More attendees for the "competing for the last place" race test (tests/e2e).
+_MORE_ATTENDEES = (
+    "sofia.rossi",
+    "kenji.tanaka",
+    "priya.nair",
+    "mateo.garcia",
+    "hannah.mueller",
+    "tariq.haddad",
+    "ingrid.larsen",
+    "kwame.mensah",
+    "lucia.fernandez",
+    "noah.williams",
+)
+
 USERS = (
-    SyntheticUser("attendee1@example.com", "attendee"),
-    SyntheticUser("attendee2@example.com", "attendee"),  # "someone else's reservation" cases
-    SyntheticUser("organiser1@example.com", "organiser"),
-    SyntheticUser("organiser2@example.com", "organiser"),  # "not your event" cases
-    SyntheticUser("staff1@example.com", "venue_staff"),
-    # More attendees for the "competing for the last place" race test (tests/e2e).
-    *(SyntheticUser(f"attendee{n}@example.com", "attendee") for n in range(3, 13)),
+    SyntheticUser(ATTENDEE, "attendee"),
+    SyntheticUser(OTHER_ATTENDEE, "attendee"),
+    SyntheticUser(ORGANISER, "organiser"),
+    SyntheticUser(OTHER_ORGANISER, "organiser"),
+    SyntheticUser(STAFF, "venue_staff"),
+    *(SyntheticUser(f"{name}@example.com", "attendee") for name in _MORE_ATTENDEES),
+)
+
+# Accounts no longer used; seed_users.py deletes them if they exist.
+RETIRED_EMAILS = (
+    "attendee1@example.com",
+    "attendee2@example.com",
+    "organiser1@example.com",
+    "organiser2@example.com",
+    "staff1@example.com",
 )
 
 RACE_ATTENDEES = tuple(u.email for u in USERS if u.group == "attendee")

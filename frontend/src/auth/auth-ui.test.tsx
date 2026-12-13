@@ -29,7 +29,7 @@ test('organisers see My events and an account menu with their role and sign out'
   expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
 
   await user.click(screen.getByRole('button', { name: 'Account menu' }))
-  expect(await screen.findByText('organiser1@example.com')).toBeInTheDocument()
+  expect(await screen.findByText('maya.patel@example.com')).toBeInTheDocument()
   expect(screen.getByText('Organiser')).toBeInTheDocument()
   await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
   expect(session.signOut).toHaveBeenCalledOnce()
@@ -56,7 +56,7 @@ test('an attendee visiting an organiser page is told it is for organisers only',
   renderAt(<App />, '/organiser/events/new', attendee())
 
   expect(screen.getByRole('heading', { name: 'Organisers only' })).toBeInTheDocument()
-  expect(screen.getByText(/attendee1@example.com/)).toBeInTheDocument()
+  expect(screen.getByText(/amara\.okafor@example\.com/)).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Create draft' })).not.toBeInTheDocument()
 })
 

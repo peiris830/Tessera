@@ -5,7 +5,7 @@ from urllib.error import URLError
 
 import pytest
 
-from app.catalogue import CatalogueClient, CatalogueUnavailableError
+from app.catalogue import RETRY_WAIT_SECONDS, CatalogueClient, CatalogueUnavailableError
 from app.correlation import HEADER, set_correlation_id
 
 EVENT = {
@@ -28,6 +28,25 @@ class FakeFetch:
             raise self.error
         raw = self.body if isinstance(self.body, bytes) else json.dumps(self.body).encode()
         return self.status, raw
+
+
+class FetchSequence:
+    """Answers with each fake in turn: first call -> first fake, and so on."""
+
+    def __init__(self, *fakes: FakeFetch):
+        self.fakes = list(fakes)
+        self.calls = 0
+
+    def __call__(self, url: str, headers: dict[str, str]) -> tuple[int, bytes]:
+        fake = self.fakes[self.calls]
+        self.calls += 1
+        return fake(url, headers)
+
+
+def client(fetch, sleeps: list[float] | None = None) -> CatalogueClient:
+    """A client that records its retry waits instead of sleeping."""
+    record = sleeps if sleeps is not None else []
+    return CatalogueClient("https://cat.example", fetch, sleep=record.append)
 
 
 def test_reads_the_bookable_facts():
@@ -80,4 +99,46 @@ def test_404_means_no_such_event():
 )
 def test_anything_else_is_unavailable(fetch):
     with pytest.raises(CatalogueUnavailableError):
-        CatalogueClient("https://cat.example", fetch).get_event("evt-1")
+        client(fetch).get_event("evt-1")
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        FakeFetch(status=429),
+        FakeFetch(status=502),
+        FakeFetch(status=503),
+        FakeFetch(status=504),
+        FakeFetch(error=URLError("down")),
+        FakeFetch(error=TimeoutError()),
+    ],
+)
+def test_a_throttled_or_unreachable_catalogue_is_retried_once(first):
+    fetch, sleeps = FetchSequence(first, FakeFetch()), []
+
+    event = client(fetch, sleeps).get_event("evt-1")
+
+    assert event is not None and event.capacity == 120
+    assert fetch.calls == 2
+    assert len(sleeps) == 1 and RETRY_WAIT_SECONDS[0] <= sleeps[0] <= RETRY_WAIT_SECONDS[1]
+
+
+def test_gives_up_after_the_second_failure():
+    fetch, sleeps = FetchSequence(FakeFetch(status=503), FakeFetch(status=503)), []
+
+    with pytest.raises(CatalogueUnavailableError):
+        client(fetch, sleeps).get_event("evt-1")
+
+    assert fetch.calls == 2 and len(sleeps) == 1
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_definite_answers_are_not_retried(status):
+    fetch, sleeps = FetchSequence(FakeFetch(status=status)), []
+
+    try:
+        client(fetch, sleeps).get_event("evt-1")
+    except CatalogueUnavailableError:
+        pass
+
+    assert fetch.calls == 1 and sleeps == []

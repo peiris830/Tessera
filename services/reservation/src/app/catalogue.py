@@ -7,11 +7,17 @@ returns PUBLISHED and CANCELLED events (drafts are 404), so no service credentia
 The correlation ID is forwarded, so Catalogue's log line for this call carries the same ID as
 the reservation request that caused it.
 
+A throttled or unreachable Catalogue (429/502/503/504, connection error, timeout) is retried
+once after a short random wait: a burst of first bookings can briefly throttle Catalogue's
+Lambda. Anything still failing after that becomes CatalogueUnavailableError (a 503).
+
 Uses the standard library (urllib), like Catalogue's Unsplash client, so the bundle stays small.
 """
 
 import json
 import logging
+import random
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,6 +30,9 @@ from app.correlation import HEADER, get_correlation_id
 logger = logging.getLogger("reservation")
 
 TIMEOUT_SECONDS = 3  # the Lambda has 10 s; a slow Catalogue becomes a 503, not a hang
+ATTEMPTS = 2  # worst case 3 s + 0.5 s wait + 3 s, still inside the Lambda's 10 s
+RETRY_WAIT_SECONDS = (0.2, 0.5)  # random within this range, so retries don't line up
+RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
 
 
 class CatalogueUnavailableError(Exception):
@@ -51,19 +60,21 @@ def urllib_fetch(url: str, headers: dict[str, str]) -> tuple[int, bytes]:
 
 
 class CatalogueClient:
-    def __init__(self, base_url: str, fetch: Fetch = urllib_fetch) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        fetch: Fetch = urllib_fetch,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._base_url = base_url.rstrip("/")
         self._fetch = fetch
+        self._sleep = sleep
 
     def get_event(self, event_id: str) -> CatalogueEvent | None:
         """The bookable facts about an event, or None if Catalogue says it doesn't exist."""
         url = f"{self._base_url}/v1/events/{quote(event_id, safe='')}"
         headers = {"Accept": "application/json", HEADER: get_correlation_id()}
-        try:
-            status, body = self._fetch(url, headers)
-        except (URLError, TimeoutError, OSError) as exc:
-            logger.warning("Catalogue unreachable", extra={"errorType": type(exc).__name__})
-            raise CatalogueUnavailableError("unreachable") from exc
+        status, body = self._fetch_with_retry(url, headers)
         if status == 404:
             return None
         if status != 200:
@@ -86,3 +97,24 @@ class CatalogueClient:
         except (ValueError, KeyError, TypeError) as exc:
             logger.warning("Catalogue response malformed")
             raise CatalogueUnavailableError("malformed response") from exc
+
+    def _fetch_with_retry(self, url: str, headers: dict[str, str]) -> tuple[int, bytes]:
+        for attempt in range(1, ATTEMPTS + 1):
+            last = attempt == ATTEMPTS
+            try:
+                status, body = self._fetch(url, headers)
+            except (URLError, TimeoutError, OSError) as exc:
+                logger.warning(
+                    "Catalogue unreachable",
+                    extra={"errorType": type(exc).__name__, "attempt": attempt},
+                )
+                if last:
+                    raise CatalogueUnavailableError("unreachable") from exc
+            else:
+                if status not in RETRYABLE_STATUSES or last:
+                    return status, body
+                logger.warning(
+                    "Catalogue busy", extra={"upstreamStatus": status, "attempt": attempt}
+                )
+            self._sleep(random.uniform(*RETRY_WAIT_SECONDS))
+        raise AssertionError("unreachable: the last attempt returns or raises")

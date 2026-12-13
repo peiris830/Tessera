@@ -4,6 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from botocore.exceptions import ClientError
 
 from app.models import Reservation, ReservationStatus
 from app.pagination import InvalidPageTokenError
@@ -11,6 +12,7 @@ from app.repository import (
     END_RESERVATION,
     HOLD_COUNTER,
     HOLD_GUARD,
+    ItemBusyError,
     TransactionCancelledError,
     counter_key,
     guard_key,
@@ -209,3 +211,16 @@ def test_list_by_user_pages(repo):
 def test_list_by_user_rejects_foreign_or_malformed_start_keys(repo, key):
     with pytest.raises(InvalidPageTokenError):
         repo.list_by_user("att-1", limit=1, start_key=key)
+
+
+def test_create_counter_reports_a_transaction_in_progress_as_busy(repo, monkeypatch):
+    # moto doesn't model in-flight transactions, so DynamoDB's error is raised by hand.
+    error = {"Error": {"Code": "TransactionConflictException", "Message": "ongoing"}}
+
+    def put_item(**_):
+        raise ClientError(error, "PutItem")
+
+    monkeypatch.setattr(repo._table, "put_item", put_item)
+
+    with pytest.raises(ItemBusyError):
+        repo.create_counter("evt-1", 3, STARTS)

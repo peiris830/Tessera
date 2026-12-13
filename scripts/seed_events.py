@@ -1,7 +1,7 @@
 """Create (or remove) realistic synthetic events in the dev Catalogue, through the real API.
 
     $env:AWS_PROFILE = "tessera-dev"
-    python scripts/seed_events.py              # ~25 events by organiser1/organiser2
+    python scripts/seed_events.py              # ~25 events by the two synthetic organisers
     python scripts/seed_events.py --replace    # remove their events first, then seed again
     python scripts/seed_events.py --delete     # remove all events of the synthetic organisers
     python scripts/seed_events.py --replace --no-covers   # keep the generated mosaic covers
@@ -23,9 +23,9 @@ from typing import Any
 import boto3
 import httpx
 from synthetic_events import generate_events
-from synthetic_users import get_password, load_config, sign_in
+from synthetic_users import ORGANISER, OTHER_ORGANISER, get_password, load_config, sign_in
 
-ORGANISERS = ["organiser1@example.com", "organiser2@example.com"]
+ORGANISERS = [ORGANISER, OTHER_ORGANISER]
 DRAFT_EVERY = 8  # every 8th event stays a draft (visible only in its organiser's console)
 
 

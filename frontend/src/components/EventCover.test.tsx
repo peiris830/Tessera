@@ -38,6 +38,17 @@ test('a photo is requested at its display size from the CDN, on its dominant col
   expect(screen.getByTestId('photo-cover').style.backgroundColor).toBe('rgb(38, 64, 42)')
 })
 
+test('a banner keeps its shape at any width and is requested in exactly that shape', () => {
+  renderCover(<EventCover eventId="e1" cover={cover} width="min(100%, 1100px)" height={120} aspectRatio={21 / 9} imageWidth={1100} />)
+
+  const box = screen.getByTestId('photo-cover')
+  expect(box.style.aspectRatio).not.toBe('')
+  expect(box.style.height).toBe('') // the shape sets the height, not the mosaic's 120px
+  const src = new URL(box.querySelector('img')!.src)
+  expect(src.searchParams.get('w')).toBe('2200')
+  expect(src.searchParams.get('h')).toBe('943') // 2200 / (21 / 9), so the CDN crop matches the box
+})
+
 test('if the photo fails to load, the mosaic takes its place', () => {
   renderCover(<EventCover eventId="e1" cover={cover} width={64} height={64} />)
 

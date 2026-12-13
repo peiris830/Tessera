@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 import pytest
-from synthetic_users import PlatformConfig, sign_in
+from synthetic_users import ATTENDEE, ORGANISER, OTHER_ORGANISER, PlatformConfig, sign_in
 
 
 @pytest.fixture(scope="module")
@@ -135,7 +135,7 @@ def test_cross_origin_response_exposes_correlation_id(http: httpx.Client):
 def test_correlation_id_is_propagated(http: httpx.Client, as_user):
     response = http.get(
         "/v1/events",
-        headers={**as_user("attendee1@example.com"), "X-Correlation-Id": "e2e-check-123"},
+        headers={**as_user(ATTENDEE), "X-Correlation-Id": "e2e-check-123"},
     )
     assert response.status_code == 200
     assert response.headers["x-correlation-id"] == "e2e-check-123"
@@ -145,17 +145,15 @@ def test_correlation_id_is_propagated(http: httpx.Client, as_user):
 
 
 def test_attendee_cannot_create_events(http: httpx.Client, as_user):
-    response = http.post(
-        "/v1/events", json=new_event_body(), headers=as_user("attendee1@example.com")
-    )
+    response = http.post("/v1/events", json=new_event_body(), headers=as_user(ATTENDEE))
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "FORBIDDEN"
 
 
 def test_event_lifecycle_and_visibility(http: httpx.Client, as_user, created_events: list[str]):
-    owner = as_user("organiser1@example.com")
-    other = as_user("organiser2@example.com")
-    attendee = as_user("attendee1@example.com")
+    owner = as_user(ORGANISER)
+    other = as_user(OTHER_ORGANISER)
+    attendee = as_user(ATTENDEE)
 
     # Organiser creates a DRAFT (writes to the real table through the Lambda's IAM role).
     created = http.post("/v1/events", json=new_event_body(), headers=owner)
@@ -227,9 +225,7 @@ def test_browse_window_with_to(http: httpx.Client):
 
 
 def test_cover_photo_search_is_for_organisers_only(http: httpx.Client, as_user):
-    response = http.get(
-        "/v1/cover-photos", params={"query": "concert"}, headers=as_user("attendee1@example.com")
-    )
+    response = http.get("/v1/cover-photos", params={"query": "concert"}, headers=as_user(ATTENDEE))
     assert response.status_code == 403
     assert http.get("/v1/cover-photos", params={"query": "concert"}).status_code == 401
 
@@ -237,7 +233,7 @@ def test_cover_photo_search_is_for_organisers_only(http: httpx.Client, as_user):
 def test_cover_photo_search_and_cover_on_an_event(
     http: httpx.Client, as_user, created_events: list[str]
 ):
-    owner = as_user("organiser1@example.com")
+    owner = as_user(ORGANISER)
     search = http.get("/v1/cover-photos", params={"query": "concert stage"}, headers=owner)
     if search.status_code == 503:
         pytest.skip("Unsplash unavailable (key not in SSM yet, or hourly limit used up)")

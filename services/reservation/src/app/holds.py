@@ -30,6 +30,7 @@ from app.repository import (
     END_RESERVATION,
     HOLD_COUNTER,
     HOLD_GUARD,
+    ItemBusyError,
     ReservationRepository,
     TransactionCancelledError,
     to_iso,
@@ -127,15 +128,19 @@ class HoldService:
             try:
                 self._repo.place_hold(reservation)
             except TransactionCancelledError as exc:
-                # Guard first: "you already have one" is more useful than "sold out".
-                if exc.failed(HOLD_GUARD):
-                    self._free_expired_hold_or_refuse(event_id, user_id, now)
-                elif exc.failed(HOLD_COUNTER):
-                    self._explain_counter_failure(event_id, now)
-                elif exc.conflict:
+                try:
+                    # Guard first: "you already have one" is more useful than "sold out".
+                    if exc.failed(HOLD_GUARD):
+                        self._free_expired_hold_or_refuse(event_id, user_id, now)
+                    elif exc.failed(HOLD_COUNTER):
+                        self._explain_counter_failure(event_id, now)
+                    elif exc.conflict:
+                        self._backoff(attempt)
+                    else:
+                        raise
+                except ItemBusyError:
+                    # Another first booking created the counter and is mid-transaction on it.
                     self._backoff(attempt)
-                else:
-                    raise
                 continue
             logger.info(
                 "hold placed",
