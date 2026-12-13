@@ -1374,3 +1374,51 @@ test found two real problems, both fixed and redeployed.
   `SOLD_OUT`, `ItemBusyError` mapping); 89 Vitest tests; ruff, tsc, oxlint clean.
 - e2e: 45/45. The race test alone 5/5: 1 winner and 9 `SOLD_OUT` each time; 0 unhandled errors
   and 0 Catalogue failures in the Lambda logs.
+
+## Phase 1 – Step 6b-1: Mock Payment service
+
+**What:** `services/mock-payment`, a sandbox payment provider that only signed AWS callers can
+reach, deployed as `tessera-dev-mock-payment`. It exists so Reservation's confirm step (6c)
+can be tested against realistic failures: declines, slow and lost responses, provider errors
+and broken bodies.
+
+**Design (agreed before building):**
+- Behaviour is chosen **per request** by a test payment method (`pm_success`, `pm_declined`,
+  `pm_insufficient_funds`, `pm_slow`, `pm_timeout`, `pm_error`, `pm_malformed`), like a real
+  provider's test cards. That makes tests deterministic, with no redeploys. A `FailureRate`
+  parameter (default 0) adds random failures for later load tests. No card data exists anywhere.
+- **Idempotency keys:** the caller sends `Idempotency-Key`. The first request claims it with a
+  conditional put; the payment and the response are then written in one transaction. A retry
+  gets the stored response (`Idempotent-Replayed: true`); the same key with another body →
+  `422 IDEMPOTENCY_KEY_REUSED`; while the first still runs → `409 PAYMENT_IN_PROGRESS`.
+  A claim left by a crashed request can be taken over after 60 s.
+- **Lookup** by key (`GET /v1/payments?idempotencyKey=`): the answer to "my request timed out:
+  was I charged?". **Refunds** are in Phase 1 because 6c needs them when confirm fails after a
+  successful charge.
+- So the service owns a small table after all; the architecture doc and ADR 0004 were updated.
+
+**Concepts:**
+- **IAM authorizer + SigV4:** the caller signs the method, path, headers, body and time with its
+  AWS credentials. API Gateway checks the signature and the caller's `execute-api:Invoke`
+  permission and answers `403` itself if either fails: the Lambda never runs. Nothing grants
+  that permission yet except PowerUserAccess (your user); Reservation's role gets it in 6c.
+- **DynamoDB TTL:** `expiresAt` (Unix seconds) on every item; DynamoDB deletes expired items
+  in the background at no cost, so test payments disappear after 30 days.
+- **The unknown outcome:** `pm_timeout` records the charge *before* holding the response back
+  for 12 s, so the caller gives up while the customer has in fact been charged. The function's
+  timeout is 20 s (HTTP APIs stop at 30 s).
+
+**Problems hit:**
+- An optional FastAPI header parameter needs an explicit `= None` default; without it FastAPI
+  treated `Idempotency-Key` as required and answered with its own 422 instead of our
+  `400 IDEMPOTENCY_KEY_REQUIRED`. Caught by a unit test.
+
+**Verified:**
+- 59 unit tests (moto; every test method, replay, key reuse, in-progress and stale-lock
+  takeover, refunds and their conflicts, TTL on every item, template policy tests, OpenAPI
+  drift test, the Lambda handler with an IAM request context); ruff clean; `sam validate --lint`.
+- Deployed (10 resources added). e2e 8/8, signed with the developer's credentials: unsigned
+  requests get API Gateway's `403`; charge → retry → lookup → refund → refund retry; decline;
+  provider error leaves nothing to find; `pm_timeout` times out the client after 3 s and the
+  lookup then shows `SUCCEEDED`; `pm_malformed` returns broken JSON and a retry the real
+  payment. Full repo suite 59 passed; TTL `ENABLED`; no error lines in the Lambda log.

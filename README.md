@@ -23,7 +23,7 @@ and the correctness rules. Design decisions are recorded in [docs/adr/](docs/adr
 | [Catalogue](services/catalogue/) | `events` table | Events, venues, capacity, browse/search |
 | [Reservation](services/reservation/) | `reservations` table | Holds, confirmation, capacity counters, waitlist, cancellation |
 | [Ticketing](services/ticketing/) | `tickets` table | Async ticket issuance, QR codes, transfer, entry validation |
-| [Mock Payment](services/mock-payment/) | – | Sandbox payments/refunds with configurable failures |
+| [Mock Payment](services/mock-payment/) | payments table | Sandbox payments/refunds: test payment methods, idempotency keys, IAM-signed calls only |
 | [Notifications](services/notifications/) | – | Consumes domain events, sends simulated notifications |
 | [Frontend](frontend/) | – | Attendee portal, organiser console, staff scanner |
 
@@ -64,6 +64,7 @@ aws login --profile tessera-dev; $env:AWS_PROFILE = "tessera-dev"
 .\scripts\deploy.ps1 shared       # first: Cognito, event bus, artifacts bucket, SSM parameters
 .\scripts\deploy.ps1 catalogue    # sam build (Docker running) + sam deploy
 .\scripts\deploy.ps1 reservation  # after catalogue (reads its API URL from SSM)
+.\scripts\deploy.ps1 mock-payment # internal payment sandbox (IAM-signed calls only)
 .\scripts\frontend-env.ps1         # frontend/.env.local from SSM, for npm run dev (after either deploy)
 .\scripts\deploy.ps1 frontend     # S3 + CloudFront stack, then build and upload the app
 ```

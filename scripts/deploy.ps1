@@ -25,12 +25,13 @@
     .\scripts\deploy.ps1 shared       # infra/shared (only inline code, so no build or bucket needed)
     .\scripts\deploy.ps1 catalogue    # services/catalogue: sam build, then sam deploy
     .\scripts\deploy.ps1 reservation  # services/reservation (after catalogue: reads its URL from SSM)
+    .\scripts\deploy.ps1 mock-payment # services/mock-payment (internal: IAM-signed calls only, no CORS)
     .\scripts\deploy.ps1 frontend     # infra/frontend + build and upload the React app
     .\scripts\deploy.ps1 catalogue -SkipBuild   # settings-only change: reuse the last sam build
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet("shared", "catalogue", "reservation", "frontend")]
+    [ValidateSet("shared", "catalogue", "reservation", "mock-payment", "frontend")]
     [string]$Stack,
 
     [ValidateSet("dev")]

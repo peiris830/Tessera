@@ -37,5 +37,10 @@ timeouts, retries and compensation can be tested properly.
 - No secrets to manage; credentials are temporary and rotated by AWS.
 - Reservation needs a small signing helper for outbound calls. The same helper can be reused
   for any future internal service-to-service call.
-- Calling Mock Payment by hand (e.g. with curl) needs signed requests. For local
+- Calling Mock Payment by hand (e.g. with curl) needs signed requests.
+- Added in step 6b: Mock Payment keeps a small table of its own (payments and idempotency
+  keys, deleted by TTL after 30 days) so a retry with the same `Idempotency-Key` never charges
+  twice and a caller whose request timed out can look the charge up. The signing helper uses
+  botocore's `SigV4Auth` with the standard library's `urllib` (like Reservation's Catalogue
+  client) rather than `httpx`. For local
   development, the service runs with `uvicorn` without API Gateway, so no signing is needed.

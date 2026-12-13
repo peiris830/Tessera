@@ -1,0 +1,201 @@
+# Tessera Mock Payment service: SAM template.
+#
+# A sandbox payment provider that only other Tessera services may call (ADR 0004): one Lambda
+# behind an HTTP API whose routes use the IAM authorizer, plus a small table for payments and
+# idempotency keys. Stack name: tessera-<env>-mock-payment.
+#
+# IAM authorizer: API Gateway accepts a request only if it is signed with AWS Signature
+# Version 4 by credentials whose IAM policy allows execute-api:Invoke on this API. Anything
+# else gets 403 before the Lambda runs. Reservation's role gets that permission in its own
+# template (step 6c); here nothing grants it, so in dev only admins/power users can call it.
+
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Tessera Mock Payment service - sandbox charges and refunds (Lambda + IAM-authorised HTTP API + DynamoDB).
+
+Parameters:
+  Env:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: Deployment environment; used in resource names and SSM paths.
+
+  FailureRate:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 1
+    Description: Share of charges and refunds that fail at random with a 500 (for load tests).
+
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90]
+    Description: How long CloudWatch keeps logs.
+
+Conditions:
+  IsProd: !Equals [!Ref Env, prod]
+
+Resources:
+  # ---------------------------------------------------------------- data
+  PaymentsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete # test payments only
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub tessera-${Env}-payments
+      BillingMode: PAY_PER_REQUEST
+      # Payments and idempotency-key records share generic PK/SK keys (app/repository.py).
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      # TTL: DynamoDB deletes an item some time after the Unix time in `expiresAt` (usually
+      # within days), free of charge. Every item gets one 30 days out.
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true # < $0.01/month at this size
+      DeletionProtectionEnabled: !If [IsProd, true, false]
+      Tags:
+        - Key: project
+          Value: tessera
+        - Key: service
+          Value: mock-payment
+        - Key: env
+          Value: !Ref Env
+
+  # ---------------------------------------------------------------- compute
+  MockPaymentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub tessera-${Env}-mock-payment
+      Description: Mock Payment API (FastAPI via Mangum)
+      CodeUri: src/
+      Handler: app.main.handler
+      Runtime: python3.12
+      Architectures: [arm64]
+      MemorySize: 256
+      # pm_timeout holds its response back for 12 s, longer than callers wait; the function
+      # itself must outlast that. (HTTP APIs give up after 30 s.)
+      Timeout: 20
+      Environment:
+        Variables:
+          PAYMENTS_TABLE_NAME: !Ref PaymentsTable
+          FAILURE_RATE: !Ref FailureRate
+          LOG_LEVEL: INFO
+      LoggingConfig:
+        LogGroup: !Ref MockPaymentFunctionLogGroup
+        LogFormat: Text
+      # Least privilege: the calls app/repository.py makes, on this table only. The
+      # transaction in record_charge is authorised as its own Put and Update.
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: ReadWritePayments
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+              Resource: !GetAtt PaymentsTable.Arn
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MockPaymentApi
+            Method: ANY
+            Path: /v1/{proxy+} # every route, health included, uses the IAM authorizer
+      Tags:
+        project: tessera
+        service: mock-payment
+        env: !Ref Env
+
+  MockPaymentFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/lambda/tessera-${Env}-mock-payment
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ---------------------------------------------------------------- API
+  MockPaymentApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: !Sub tessera-${Env}-mock-payment-api
+      Auth:
+        EnableIamAuthorizer: true
+        DefaultAuthorizer: AWS_IAM
+      # No CorsConfiguration: browsers never call this API.
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      AccessLogSettings:
+        DestinationArn: !GetAtt MockPaymentApiAccessLogGroup.Arn
+        Format: >-
+          {"requestId":"$context.requestId","time":"$context.requestTime",
+          "routeKey":"$context.routeKey","status":"$context.status",
+          "latencyMs":"$context.responseLatency",
+          "integrationError":"$context.integrationErrorMessage",
+          "authorizerError":"$context.authorizer.error"}
+      Tags:
+        project: tessera
+        service: mock-payment
+        env: !Ref Env
+
+  MockPaymentApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: !Sub /aws/apigateway/tessera-${Env}-mock-payment
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ---------------------------------------------------------------- discovery (ADR 0002)
+  MockPaymentApiUrlParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /tessera/${Env}/mock-payment/api-url
+      Type: String
+      Value: !Sub https://${MockPaymentApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+      Description: Base URL of the Mock Payment HTTP API (SigV4-signed requests only)
+      Tags:
+        project: tessera
+        service: mock-payment
+        env: !Ref Env
+
+  # Callers build their execute-api:Invoke permission from this ID.
+  MockPaymentApiIdParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub /tessera/${Env}/mock-payment/api-id
+      Type: String
+      Value: !Ref MockPaymentApi
+      Description: ID of the Mock Payment HTTP API, for execute-api:Invoke permissions
+      Tags:
+        project: tessera
+        service: mock-payment
+        env: !Ref Env
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the Mock Payment API
+    Value: !Sub https://${MockPaymentApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+  ApiId:
+    Description: ID of the Mock Payment HTTP API
+    Value: !Ref MockPaymentApi
+  PaymentsTableName:
+    Description: DynamoDB table holding payments and idempotency keys
+    Value: !Ref PaymentsTable
+  FunctionName:
+    Description: Lambda function serving the API
+    Value: !Ref MockPaymentFunction

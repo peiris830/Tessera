@@ -1,0 +1,396 @@
+openapi: 3.1.0
+info:
+  title: Tessera Mock Payment API
+  description: 'Sandbox payment provider for Reservation: test payment methods, idempotent
+    charges and refunds. Internal: every request must be signed with AWS SigV4.'
+  version: 0.1.0
+paths:
+  /v1/health:
+    get:
+      tags:
+      - ops
+      summary: Health
+      description: 'Liveness check: the function is up and can serve requests.'
+      operationId: health_v1_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Health V1 Health Get
+      security:
+      - awsSigV4: []
+  /v1/payments:
+    post:
+      tags:
+      - payments
+      summary: Charge a test payment method
+      description: 'Behaviour depends on `paymentMethod`: `pm_success` charges; `pm_declined`
+        and `pm_insufficient_funds` return 402; `pm_slow` charges after a few seconds;
+        `pm_timeout` charges and then holds the response back long enough for the
+        caller to time out; `pm_error` returns 500 without charging; `pm_malformed`
+        charges and returns a body that isn''t valid JSON. Retrying with the same
+        Idempotency-Key returns the original result (header Idempotent-Replayed: true).'
+      operationId: charge_v1_payments_post
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Caller-chosen key (e.g. the reservation ID). Retries with the
+            same key never charge or refund twice.
+          title: Idempotency-Key
+        description: Caller-chosen key (e.g. the reservation ID). Retries with the
+          same key never charge or refund twice.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChargeRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '402':
+          description: Declined (error body, code CARD_DECLINED or INSUFFICIENT_FUNDS)
+        '400':
+          description: Missing or invalid Idempotency-Key header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 'Conflict: still processing this key, or the payment can''t
+            be refunded'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation, or the Idempotency-Key was used
+            with a different request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 'Simulated provider error: nothing was charged or refunded;
+            safe to retry'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - awsSigV4: []
+    get:
+      tags:
+      - payments
+      summary: Find the charge made with an Idempotency-Key
+      description: 'For a caller whose charge request timed out: 404 means nothing
+        was charged.'
+      operationId: find_payment_v1_payments_get
+      parameters:
+      - name: idempotencyKey
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9._:-]{1,128}$
+          title: Idempotencykey
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '404':
+          description: 'Not found (for a lookup: nothing was charged with that key)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 'Conflict: still processing this key, or the payment can''t
+            be refunded'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation, or the Idempotency-Key was used
+            with a different request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - awsSigV4: []
+  /v1/payments/{payment_id}:
+    get:
+      tags:
+      - payments
+      summary: Get a payment
+      operationId: get_payment_v1_payments__payment_id__get
+      parameters:
+      - name: payment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9._:-]{1,128}$
+          title: Payment Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '404':
+          description: 'Not found (for a lookup: nothing was charged with that key)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation, or the Idempotency-Key was used
+            with a different request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - awsSigV4: []
+  /v1/payments/{payment_id}/refunds:
+    post:
+      tags:
+      - payments
+      summary: Refund a payment in full
+      description: 'Returns the payment with its `refund`. A retry with the same Idempotency-Key
+        returns the same refund (header Idempotent-Replayed: true).'
+      operationId: refund_payment_v1_payments__payment_id__refunds_post
+      parameters:
+      - name: payment_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9._:-]{1,128}$
+          title: Payment Id
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Caller-chosen key (e.g. the reservation ID). Retries with the
+            same key never charge or refund twice.
+          title: Idempotency-Key
+        description: Caller-chosen key (e.g. the reservation ID). Retries with the
+          same key never charge or refund twice.
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          description: Missing or invalid Idempotency-Key header
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 'Not found (for a lookup: nothing was charged with that key)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 'Conflict: still processing this key, or the payment can''t
+            be refunded'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation, or the Idempotency-Key was used
+            with a different request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: 'Simulated provider error: nothing was charged or refunded;
+            safe to retry'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - awsSigV4: []
+components:
+  schemas:
+    ChargeRequest:
+      properties:
+        reservationId:
+          type: string
+          pattern: ^[A-Za-z0-9._:-]{1,128}$
+          title: Reservationid
+          examples:
+          - 3f6c1d2e-5b7a-4c1e-9d0f-1a2b3c4d5e6f
+        amountMinor:
+          type: integer
+          maximum: 10000000.0
+          minimum: 1.0
+          title: Amountminor
+          examples:
+          - 2500
+        currency:
+          $ref: '#/components/schemas/Currency'
+        paymentMethod:
+          $ref: '#/components/schemas/TestMethod'
+      additionalProperties: false
+      type: object
+      required:
+      - reservationId
+      - amountMinor
+      - currency
+      - paymentMethod
+      title: ChargeRequest
+    Currency:
+      type: string
+      enum:
+      - GBP
+      - EUR
+      - USD
+      title: Currency
+    ErrorDetail:
+      properties:
+        code:
+          type: string
+          title: Code
+          examples:
+          - CARD_DECLINED
+        message:
+          type: string
+          title: Message
+          examples:
+          - The card was declined
+        correlationId:
+          type: string
+          title: Correlationid
+          examples:
+          - 2f7fe8ec-c0af-4b49-bcf5-54a4bd6250e3
+      type: object
+      required:
+      - code
+      - message
+      - correlationId
+      title: ErrorDetail
+    ErrorResponse:
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+      type: object
+      required:
+      - error
+      title: ErrorResponse
+    Payment:
+      properties:
+        paymentId:
+          type: string
+          title: Paymentid
+        reservationId:
+          type: string
+          title: Reservationid
+        amountMinor:
+          type: integer
+          title: Amountminor
+        currency:
+          $ref: '#/components/schemas/Currency'
+        paymentMethod:
+          $ref: '#/components/schemas/TestMethod'
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        declineCode:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Declinecode
+          description: Why it was declined, e.g. card_declined (DECLINED only).
+        createdAt:
+          type: string
+          title: Createdat
+          description: UTC, ISO 8601
+        refund:
+          anyOf:
+          - $ref: '#/components/schemas/Refund'
+          - type: 'null'
+      type: object
+      required:
+      - paymentId
+      - reservationId
+      - amountMinor
+      - currency
+      - paymentMethod
+      - status
+      - createdAt
+      title: Payment
+    PaymentStatus:
+      type: string
+      enum:
+      - SUCCEEDED
+      - DECLINED
+      - REFUNDED
+      title: PaymentStatus
+    Refund:
+      properties:
+        refundId:
+          type: string
+          title: Refundid
+        idempotencyKey:
+          type: string
+          title: Idempotencykey
+        refundedAt:
+          type: string
+          title: Refundedat
+      type: object
+      required:
+      - refundId
+      - idempotencyKey
+      - refundedAt
+      title: Refund
+    TestMethod:
+      type: string
+      enum:
+      - pm_success
+      - pm_declined
+      - pm_insufficient_funds
+      - pm_slow
+      - pm_timeout
+      - pm_error
+      - pm_malformed
+      title: TestMethod
+      description: Test payment methods, in the style of a real provider's test cards.
+  securitySchemes:
+    awsSigV4:
+      type: apiKey
+      name: Authorization
+      in: header
+      description: AWS Signature Version 4 (service execute-api); checked by API Gateway's
+        IAM authorizer.

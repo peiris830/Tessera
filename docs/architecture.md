@@ -76,7 +76,7 @@ publishes. This lets each service change its data model, deploy and scale indepe
 | Catalogue | events, venues, capacity definitions | publishes `EventCreated` |
 | Reservation | holds, reservations, per-event capacity counters, waitlist | calls Catalogue (capacity), Mock Payment; sends to SQS; publishes `HoldPlaced`, `ReservationConfirmed`, … |
 | Ticketing | tickets, scan state | consumes SQS; publishes `TicketIssued`, `TicketScanned`, … |
-| Mock Payment | nothing persistent | called by Reservation |
+| Mock Payment | payments + idempotency keys (test data, TTL 30 days) | called by Reservation (IAM-signed) |
 | Notifications | nothing persistent (dedupe store only) | consumes EventBridge events |
 
 Note that **capacity *definition*** (how many places an event has) belongs to Catalogue, while
@@ -108,7 +108,7 @@ sequenceDiagram
     R-->>A: 201 reservation HELD
   end
   A->>R: POST /v1/reservations/{id}/confirm
-  R->>P: POST /v1/payments
+  R->>P: POST /v1/payments (Idempotency-Key = reservationId)
   alt payment fails / times out
     R->>R: compensate: release hold (held -= 1), status FAILED
     R-->>A: 402 / 502 with error body

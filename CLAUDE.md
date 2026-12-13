@@ -215,6 +215,19 @@ README.md                overview, prerequisites, config variable names, deploy/
   `attendee` group only. Counter created from Catalogue's public `GET /v1/events/{id}` (no
   token needed now browsing is public). Race test: e2e with capacity 1 and ~10 attendees
   (10 more synthetic attendees added).
+- 6b (agreed): Mock Payment owns a small on-demand table `tessera-<env>-payments` (payment
+  records + idempotency items, TTL 30 days); `POST /v1/payments` (`Idempotency-Key` required;
+  same key + same body replays the stored result, different body 422 `IDEMPOTENCY_KEY_REUSED`,
+  still running 409 `PAYMENT_IN_PROGRESS`), lookup `GET /v1/payments?idempotencyKey=` and
+  `GET /v1/payments/{id}`, full refund `POST /v1/payments/{id}/refunds` (in Phase 1: 6c needs
+  it when confirm fails after a successful charge); behaviour chosen per request by test
+  payment methods (`pm_success`, `pm_declined`, `pm_insufficient_funds`, `pm_slow` 3 s,
+  `pm_timeout` charges then hangs 12 s, `pm_error` 500 no charge, `pm_malformed` charges then
+  200 non-JSON) + `FailureRate` parameter (default 0) for load tests; tokens only, no card data.
+  All routes `AWS_IAM` (ADR 0004), no CORS; stack writes `/tessera/<env>/mock-payment/api-url`
+  and `api-id`; Reservation gets `execute-api:Invoke` in 6c (stdlib urllib + botocore
+  SigV4Auth). Amounts in minor units. Split: 6b-1 service + deploy + e2e, 6b-2 event price
+  (`price {amountMinor, currency}`) in Catalogue.
 - Synthetic users have made-up names: attendees `amara.okafor`, `liam.chen` + 10 more,
   organisers `maya.patel`, `daniel.okoro`, staff `jonas.berg` (all `@example.com`; groups in
   `scripts/synthetic_users.py` and Cognito). seed_users.py deletes the old numbered accounts.
@@ -295,7 +308,12 @@ README.md                overview, prerequisites, config variable names, deploy/
       (Service Quotas); Catalogue client retries once on 429/502/503/504/timeout;
       counter-creation `TransactionConflictException` → `ItemBusyError` → backoff + retry (was
       a 500); synthetic users reseeded, events reseeded; detail banner 21:9
-  - [ ] 6b: Mock Payment service (IAM auth, SigV4, configurable delay/failure)
+  - [ ] 6b: Mock Payment service (IAM auth, SigV4, test payment methods, idempotency, refunds)
+    - [x] 6b-1 (deployed as tessera-dev-mock-payment; 59 unit tests, 8 e2e pass incl. unsigned
+      403 and pm_timeout lookup; TTL enabled): `services/mock-payment` (`payments.py` claim →
+      act → record in one transaction, `repository.py`, `routes.py`), IAM-only template,
+      `deploy.ps1 mock-payment`, `tests/e2e/test_mock_payment_api.py` (httpx + botocore SigV4)
+    - [ ] 6b-2: event price in Catalogue (API, organiser form, seed, types)
   - [ ] 6c: confirm + compensation + `IssueTicket` SQS queue (+DLQ)
   - [ ] 6d: Ticketing service (SQS consumer, idempotent issuance, get tickets, scan)
   - [ ] 6e: frontend reserve → pay → ticket flow, My tickets, staff scan page
