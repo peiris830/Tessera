@@ -4,7 +4,8 @@
  *  - public: only PUBLISHED events are listed (sorted, `to` filter, nextToken paging); single
  *    reads see PUBLISHED and CANCELLED events;
  *  - organiser: the caller owns every event here; create makes a DRAFT, PATCH refuses
- *    cancelled events and capacity changes after publishing, publish needs a future DRAFT;
+ *    cancelled events and capacity or price changes after publishing, publish needs a future
+ *    DRAFT with a price;
  *  - cover photos: search over SAMPLE_COVERS (24 per page); `coverPhotoId` on create/PATCH
  *    must be one of them (else 422 on the field), null removes the cover.
  * Errors use the API's error body. Writes change the fake's state, so tests see their effect.
@@ -121,6 +122,9 @@ export function fakeCatalogue(initial: Event[]): FakeCatalogue {
       if (event.status === 'PUBLISHED' && changes.capacity !== undefined) {
         return errorBody(409, 'CAPACITY_LOCKED', "Capacity can't change after publishing")
       }
+      if (event.status === 'PUBLISHED' && changes.price !== undefined) {
+        return errorBody(409, 'PRICE_LOCKED', "The price can't change after publishing")
+      }
       const cover = resolveCover(coverPhotoId === undefined ? {} : { coverPhotoId })
       if (cover instanceof Response) return cover
       Object.assign(event, changes, cover === undefined ? {} : { cover })
@@ -131,6 +135,7 @@ export function fakeCatalogue(initial: Event[]): FakeCatalogue {
       if (Date.parse(event.startsAt) <= Date.now()) {
         return errorBody(409, 'EVENT_IN_PAST', "Events that have already started can't be published")
       }
+      if (!event.price) return errorBody(409, 'PRICE_REQUIRED', 'Set a price before publishing')
       event.status = 'PUBLISHED'
       return json(200, event)
     }

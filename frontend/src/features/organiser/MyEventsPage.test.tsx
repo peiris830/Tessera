@@ -47,6 +47,7 @@ test('creating a draft sends it to the API and lands on the new draft, ready to 
   await user.type(screen.getByLabelText(/^Venue name/), 'The Copper Room')
   await user.type(screen.getByLabelText(/^City/), 'Dublin')
   await user.type(screen.getByLabelText(/^Capacity/, { selector: 'input' }), '180')
+  await user.type(screen.getByLabelText(/^Price per place/, { selector: 'input' }), '12.5')
   await pickStartDate(user)
   await user.click(screen.getByRole('button', { name: 'Create draft' }))
 
@@ -55,7 +56,12 @@ test('creating a draft sends it to the API and lands on the new draft, ready to 
   expect(screen.getByRole('button', { name: 'Publish…' })).toBeEnabled()
   const { url, body } = await lastBody(catalogue.requests, 'POST')
   expect(url).toBe('/v1/events')
-  expect(body).toMatchObject({ title: 'Harbour Lights Comedy Night', venue: { name: 'The Copper Room', city: 'Dublin' }, capacity: 180 })
+  expect(body).toMatchObject({
+    title: 'Harbour Lights Comedy Night',
+    venue: { name: 'The Copper Room', city: 'Dublin' },
+    capacity: 180,
+    price: { amountMinor: 1250, currency: 'GBP' }, // 12.50 in pence
+  })
   expect(body.startsAt).toMatch(/Z$/) // an exact UTC instant
 })
 
@@ -255,6 +261,7 @@ test('a new event can be created with a cover photo', async () => {
   await user.type(screen.getByLabelText(/^Venue name/), 'The Copper Room')
   await user.type(screen.getByLabelText(/^City/), 'Dublin')
   await user.type(screen.getByLabelText(/^Capacity/, { selector: 'input' }), '180')
+  await user.click(screen.getByLabelText('Free event'))
   await pickStartDate(user)
   await user.click(screen.getByRole('button', { name: 'Choose photo' }))
   await user.click(await screen.findByRole('button', { name: /Synthetic stage photo 1 by/ }))
@@ -262,6 +269,8 @@ test('a new event can be created with a cover photo', async () => {
   await user.click(screen.getByRole('button', { name: 'Create draft' }))
 
   expect(await screen.findByRole('heading', { name: 'Edit event' })).toBeInTheDocument()
-  expect((await lastBody(catalogue.requests, 'POST')).body.coverPhotoId).toBe('photo-1')
+  const { body } = await lastBody(catalogue.requests, 'POST')
+  expect(body.coverPhotoId).toBe('photo-1')
+  expect(body.price).toEqual({ amountMinor: 0, currency: 'GBP' }) // free
   expect(screen.getByRole('link', { name: 'Photographer 1' })).toBeInTheDocument()
 })

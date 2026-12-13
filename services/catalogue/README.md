@@ -9,9 +9,9 @@
 | GET | `/v1/health` | anyone | liveness check |
 | GET | `/v1/events` | anyone (no token) | upcoming published events, soonest first; `limit`, `from`, `to` (inclusive), `nextToken` |
 | GET | `/v1/events/{eventId}` | anyone (no token) | published/cancelled events only; drafts are `404` for everyone, owner included |
-| POST | `/v1/events` | organiser | creates a DRAFT owned by the caller; `201` + `Location` |
-| PATCH | `/v1/events/{eventId}` | owning organiser | partial update; capacity locked once published (`409 CAPACITY_LOCKED`) |
-| POST | `/v1/events/{eventId}/publish` | owning organiser | DRAFT → PUBLISHED; must start in the future |
+| POST | `/v1/events` | organiser | creates a DRAFT owned by the caller (`price` required); `201` + `Location` |
+| PATCH | `/v1/events/{eventId}` | owning organiser | partial update; capacity and price locked once published (`409 CAPACITY_LOCKED` / `PRICE_LOCKED`) |
+| POST | `/v1/events/{eventId}/publish` | owning organiser | DRAFT → PUBLISHED; must start in the future and have a price (`409 PRICE_REQUIRED`) |
 | GET | `/v1/organisers/me/events` | organiser | caller's own events, all statuses |
 | GET | `/v1/organisers/me/events/{eventId}` | owning organiser | one of the caller's events, drafts included |
 | GET | `/v1/cover-photos` | organiser | Unsplash photo search proxy; `query`, `page` (24 per page); `503 COVER_SERVICE_UNAVAILABLE` if Unsplash is unavailable |
@@ -28,6 +28,13 @@ $key = [Net.NetworkCredential]::new('', $secure).Password
 aws ssm put-parameter --name /tessera/dev/unsplash/access-key --type SecureString --value="$key"
 Remove-Variable key, secure
 ```
+
+**Price:** `price: {amountMinor, currency}`, the price of one place as an integer in the
+currency's smallest unit (ISO 4217: `2500` GBP = £25.00, `2500` JPY = ¥2,500). `0` = free.
+Currencies: `GBP`, `EUR`, `USD`, `CAD`, `AUD`, `SGD`, `JPY`, `LKR`, `ZAR`, the same list Mock
+Payment accepts (`tests/contracts` checks it). Events created before prices existed return
+`"price": null` and can't be published until they have one. Reservation copies the price
+with the capacity on an event's first booking, which is why both lock on publishing.
 
 **CORS:** browsers may call the API from the origins in the `AllowedOrigins` template parameter
 (default `http://localhost:5173`). Preflight `OPTIONS` requests go through a token-less route
@@ -49,6 +56,7 @@ the change → `409`. Identity comes only from API Gateway's verified JWT claims
 - [x] 5b-1: public browsing, owner draft route, CORS for the frontend
 - [x] 5c: `to` date bound on browse (key range on `by-status-start`, pinned in the page token)
 - [x] 5e-1: Unsplash cover photos: search proxy, `coverPhotoId` / `cover` on events
+- [x] 6b-2a: `price` on events (required on create, locked once published)
 
 ## Data model (`events` table)
 

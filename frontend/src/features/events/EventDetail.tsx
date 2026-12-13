@@ -1,10 +1,11 @@
 import { Alert, Button, Group, Stack, Text, ThemeIcon, Title } from '@mantine/core'
-import { IconCalendar, IconMapPin, IconTicket, IconUsers } from '@tabler/icons-react'
+import { IconCalendar, IconCoin, IconMapPin, IconTicket, IconUsers } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
 import type { Event } from '../../api/catalogue'
 import { EventCover } from '../../components/EventCover'
 import { HERO_ASPECT_RATIO, HERO_MAX_WIDTH } from '../../components/coverSizes'
 import { formatEventDateTime } from '../../lib/datetime'
+import { formatPrice } from '../../lib/money'
 import { EventStatusBadge } from './EventStatusBadge'
 
 function Fact({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
@@ -66,6 +67,11 @@ export function EventDetail({ event }: { event: Event }) {
         <Fact icon={<IconUsers size={16} />} label="Capacity">
           <Text span ff="monospace" fz="sm">
             {event.capacity.toLocaleString('en-GB')} places
+          </Text>
+        </Fact>
+        <Fact icon={<IconCoin size={16} />} label="Price">
+          <Text span ff="monospace" fz="sm">
+            {formatPrice(event.price)}
           </Text>
         </Fact>
       </Group>

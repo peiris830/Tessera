@@ -2,7 +2,8 @@
  * Converting between the event form and the Catalogue API (pure functions, unit-tested).
  */
 import dayjs from 'dayjs'
-import type { Cover, Event, EventCreate, EventUpdate } from '../../api/catalogue'
+import type { Cover, Currency, Event, EventCreate, EventUpdate, Price } from '../../api/catalogue'
+import { fromMinorUnits, lastUsedCurrency, toMinorUnits } from '../../lib/money'
 
 export interface FormValues {
   title: string
@@ -12,6 +13,10 @@ export interface FormValues {
   /** Local date-time as the date picker gives it ("YYYY-MM-DD HH:mm:ss"), or null. */
   startsAt: string | null
   capacity: number | string
+  /** In the currency's normal unit (25.50, or 4500 for yen); ignored when `free`. */
+  priceAmount: number | string
+  currency: Currency
+  free: boolean
   /** The chosen Unsplash photo (kept whole for the preview); only its ID is sent. */
   cover: Cover | null
 }
@@ -24,6 +29,9 @@ export function toFormValues(event: Event | null): FormValues {
     city: event?.venue.city ?? '',
     startsAt: event ? dayjs(event.startsAt).format('YYYY-MM-DD HH:mm:ss') : null,
     capacity: event?.capacity ?? '',
+    priceAmount: event?.price && event.price.amountMinor > 0 ? fromMinorUnits(event.price.amountMinor, event.price.currency) : '',
+    currency: event?.price?.currency ?? lastUsedCurrency(),
+    free: event?.price?.amountMinor === 0,
     cover: event?.cover ?? null,
   }
 }
@@ -38,8 +46,14 @@ export function toCreateBody(values: FormValues): EventCreate {
     venue: { name: values.venueName.trim(), city: values.city.trim() },
     startsAt: toInstant(values.startsAt!),
     capacity: Number(values.capacity),
+    price: toPrice(values),
     ...(values.cover && { coverPhotoId: values.cover.photoId }),
   }
+}
+
+function toPrice(values: FormValues): Price {
+  const amountMinor = values.free ? 0 : toMinorUnits(Number(values.priceAmount), values.currency)
+  return { amountMinor, currency: values.currency }
 }
 
 /**
@@ -59,6 +73,9 @@ export function toUpdateBody(original: Event, values: FormValues): EventUpdate |
   if (original.status !== 'PUBLISHED' && next.capacity !== original.capacity) {
     body.capacity = next.capacity // locked once published (the API would answer 409)
   }
+  const samePrice =
+    next.price.amountMinor === original.price?.amountMinor && next.price.currency === original.price?.currency
+  if (original.status !== 'PUBLISHED' && !samePrice) body.price = next.price // locked too
   const photoId = values.cover?.photoId ?? null
   if (photoId !== (original.cover?.photoId ?? null)) body.coverPhotoId = photoId // null removes it
   return Object.keys(body).length > 0 ? body : null
@@ -73,6 +90,10 @@ const FIELD_BY_API_PATH: Record<string, keyof FormValues> = {
   startsAt: 'startsAt',
   starts_at: 'startsAt',
   capacity: 'capacity',
+  price: 'priceAmount',
+  'price.amountMinor': 'priceAmount',
+  'price.amount_minor': 'priceAmount',
+  'price.currency': 'currency',
   coverPhotoId: 'cover',
 }
 

@@ -48,11 +48,24 @@ test('organisers cannot edit cancelled events and can only publish drafts', asyn
   expect(within(draft).getByRole('button', { name: /Publish/ })).toBeInTheDocument()
 })
 
-test('editing a published event locks capacity', async () => {
+test('editing a published event locks capacity and price', async () => {
   renderAt(<App />, '/organiser/events/sample-1', organiser())
   expect(await screen.findByRole('heading', { name: 'Edit event' })).toBeInTheDocument()
   expect(screen.getByLabelText(/^Capacity/, { selector: 'input' })).toBeDisabled()
   expect(screen.getByLabelText('Capacity locked')).toBeInTheDocument()
+  expect(screen.getByLabelText(/^Price per place/, { selector: 'input' })).toBeDisabled()
+  expect(screen.getByLabelText('Price locked')).toBeInTheDocument()
+})
+
+test('the create form asks for a price unless the event is free', async () => {
+  const user = userEvent.setup()
+  renderAt(<App />, '/organiser/events/new', organiser())
+  await user.click(await screen.findByRole('button', { name: 'Create draft' }))
+  expect(screen.getByText('Enter a price, or switch on Free')).toBeInTheDocument()
+
+  await user.click(screen.getByLabelText('Free event'))
+  await user.click(screen.getByRole('button', { name: 'Create draft' }))
+  expect(screen.queryByText('Enter a price, or switch on Free')).not.toBeInTheDocument()
 })
 
 test('the create form reports invalid input', async () => {

@@ -18,6 +18,7 @@ import { ApiRequestError, type Event } from '../../api/catalogue'
 import { EventCover } from '../../components/EventCover'
 import { SplitView } from '../../components/SplitView'
 import { formatEventDateShort, formatEventDateTime } from '../../lib/datetime'
+import { formatPrice } from '../../lib/money'
 import classes from './BrowseEventsPage.module.css'
 import { EventDetail } from './EventDetail'
 import { useEvent, useUpcomingEvents } from './queries'
@@ -188,6 +189,9 @@ function EventListItem({ event, selected, onSelect }: { event: Event; selected: 
             places
           </Text>
         </Stack>
+        <Text ff="monospace" fz="sm" fw={600} style={{ whiteSpace: 'nowrap' }}>
+          {formatPrice(event.price)}
+        </Text>
         <IconChevronRight size={16} className={classes.chevron} />
       </Group>
     </UnstyledButton>

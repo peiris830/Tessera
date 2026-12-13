@@ -9,7 +9,7 @@ from moto import mock_aws
 from app.auth import Caller, get_caller
 from app.dependencies import get_repository, get_unsplash
 from app.main import create_app
-from app.models import Cover, CoverSearchPage, Event, EventStatus, Venue
+from app.models import Cover, CoverSearchPage, Currency, Event, EventStatus, Price, Venue
 from app.repository import EventRepository
 from app.unsplash import CoverServiceUnavailableError, PhotoNotFoundError
 from tests.cfn import events_table_definition
@@ -117,12 +117,16 @@ def client(app):
     return TestClient(app)
 
 
+GBP_25 = Price(amount_minor=2500, currency=Currency.GBP)
+
+
 def make_event(
     *,
     starts_in: timedelta = timedelta(days=7),
     status: EventStatus = EventStatus.PUBLISHED,
     title: str = "Synthetic Jazz Night",
     organiser_id: str = "org-0001",
+    price: Price | None = GBP_25,
 ) -> Event:
     now = datetime.now(UTC)
     return Event(
@@ -133,6 +137,7 @@ def make_event(
         venue=Venue(name="Test Hall", city="Testville"),
         starts_at=now + starts_in,
         capacity=100,
+        price=price,
         status=status,
         created_at=now,
         updated_at=now,

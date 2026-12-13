@@ -76,6 +76,7 @@ def event_id(catalogue, as_user, aws, config, table) -> Iterator[str]:
         "venue": {"name": "Test Hall", "city": "Testville"},
         "startsAt": starts.isoformat(),
         "capacity": 1,
+        "price": {"amountMinor": 2500, "currency": "GBP"},
     }
     created = catalogue.post("/v1/events", json=body, headers=owner)
     assert created.status_code == 201, created.text

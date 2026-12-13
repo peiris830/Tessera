@@ -30,6 +30,7 @@ export const SAMPLE_EVENTS: Event[] = [
     venue: { name: 'Test Hall', city: 'Testville' },
     startsAt: inDays(3, 14),
     capacity: 500,
+    price: { amountMinor: 2500, currency: 'GBP' },
     status: 'PUBLISHED',
   },
   {
@@ -39,6 +40,7 @@ export const SAMPLE_EVENTS: Event[] = [
     venue: { name: 'Atrium Stage', city: 'Old Quarter' },
     startsAt: inDays(6, 14, 30),
     capacity: 180,
+    price: { amountMinor: 1800, currency: 'EUR' },
     status: 'PUBLISHED',
   },
   {
@@ -48,6 +50,7 @@ export const SAMPLE_EVENTS: Event[] = [
     venue: { name: 'Forum Auditorium', city: 'Riverport' },
     startsAt: inDays(18, 13),
     capacity: 850,
+    price: { amountMinor: 0, currency: 'USD' },
     status: 'PUBLISHED',
   },
   {
@@ -57,6 +60,7 @@ export const SAMPLE_EVENTS: Event[] = [
     venue: { name: 'Foundry Annex', city: 'Milltown' },
     startsAt: inDays(40, 15, 30),
     capacity: 420,
+    price: { amountMinor: 4500, currency: 'JPY' },
     status: 'PUBLISHED',
   },
   {
@@ -66,6 +70,7 @@ export const SAMPLE_EVENTS: Event[] = [
     venue: { name: 'Civic Conservatory', city: 'Northbridge' },
     startsAt: inDays(75, 14, 30),
     capacity: 320,
+    price: { amountMinor: 3000, currency: 'GBP' },
     status: 'DRAFT',
   },
   {
@@ -75,6 +80,7 @@ export const SAMPLE_EVENTS: Event[] = [
     venue: { name: 'St. Jude Hall', city: 'Riverport' },
     startsAt: inDays(120, 13, 30),
     capacity: 640,
+    price: { amountMinor: 4200, currency: 'AUD' },
     status: 'DRAFT',
   },
   {
@@ -84,6 +90,7 @@ export const SAMPLE_EVENTS: Event[] = [
     venue: { name: 'Bandstand Pavilion', city: 'Milltown' },
     startsAt: inDays(30, 9),
     capacity: 220,
+    price: { amountMinor: 1200, currency: 'GBP' },
     status: 'CANCELLED',
   },
 ]

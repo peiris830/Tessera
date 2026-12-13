@@ -13,6 +13,7 @@ def create_body(**extra) -> dict:
         "venue": {"name": "Test Hall", "city": "Testville"},
         "startsAt": starts,
         "capacity": 50,
+        "price": {"amountMinor": 0, "currency": "EUR"},
         **extra,
     }
 

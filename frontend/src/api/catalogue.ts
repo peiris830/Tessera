@@ -13,6 +13,8 @@ export type EventCreate = components['schemas']['EventCreate']
 export type EventUpdate = components['schemas']['EventUpdate']
 export type EventPage = components['schemas']['EventPage']
 export type Cover = components['schemas']['Cover']
+export type Price = components['schemas']['Price']
+export type Currency = components['schemas']['Currency']
 export type CoverSearchPage = components['schemas']['CoverSearchPage']
 export type ApiError = components['schemas']['ErrorResponse']['error']
 

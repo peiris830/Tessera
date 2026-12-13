@@ -15,6 +15,7 @@ function events(count: number, firstInDays = 1): Event[] {
     venue: { name: 'Test Hall', city: 'Testville' },
     startsAt: new Date(Date.now() + (firstInDays + i) * DAY).toISOString(),
     capacity: 100,
+    price: { amountMinor: 1000, currency: 'GBP' },
     status: 'PUBLISHED',
   }))
 }
@@ -104,3 +105,23 @@ test('a link to a draft or missing event shows "Event not found"', async () => {
   expect(await screen.findByRole('heading', { name: 'Event not found' })).toBeInTheDocument()
 })
 
+
+test('prices show in the list and on the detail pane', async () => {
+  const user = userEvent.setup()
+  const [paid, free, legacy] = events(3)
+  const list = [
+    { ...paid!, title: 'Paid gig', price: { amountMinor: 2550, currency: 'GBP' as const } },
+    { ...free!, title: 'Open meetup', price: { amountMinor: 0, currency: 'EUR' as const } },
+    { ...legacy!, title: 'Old event', price: null }, // created before prices existed
+  ]
+  renderAt(<App />, '/events', fakeSession(), fakeCatalogue(list))
+
+  const paidRow = await screen.findByRole('button', { name: /Paid gig/ })
+  expect(paidRow).toHaveTextContent('£25.50')
+  expect(screen.getByRole('button', { name: /Open meetup/ })).toHaveTextContent('Free')
+  expect(screen.getByRole('button', { name: /Old event/ })).toHaveTextContent('Price not set')
+
+  await user.click(paidRow)
+  expect(await screen.findByRole('heading', { level: 1, name: 'Paid gig' })).toBeInTheDocument()
+  expect(screen.getAllByText('£25.50')).toHaveLength(2) // list row + detail
+})

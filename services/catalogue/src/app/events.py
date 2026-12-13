@@ -136,6 +136,14 @@ def update_event(
     ):
         # Reservation snapshots capacity once bookings start (ADR 0003).
         raise APIError(409, "CAPACITY_LOCKED", "Capacity can't change after publishing")
+    if (
+        event.status == EventStatus.PUBLISHED
+        and "price" in changes
+        and (event.price is None or changes["price"] != event.price.model_dump())
+    ):
+        # Reservation snapshots the price with the capacity on the first booking, so a
+        # change would never reach attendees (and could differ from what holders were shown).
+        raise APIError(409, "PRICE_LOCKED", "The price can't change after publishing")
 
     # Cover: look the photo up only after the state checks (no Unsplash call wasted on a
     # refused update) and only if it actually changes.
@@ -178,6 +186,8 @@ def publish_event(event_id: str, caller: OrganiserCaller, repo: Repo) -> EventOu
         raise APIError(409, "EVENT_NOT_DRAFT", "Only draft events can be published")
     if event.starts_at <= now:
         raise APIError(409, "EVENT_IN_PAST", "Events that have already started can't be published")
+    if event.price is None:
+        raise APIError(409, "PRICE_REQUIRED", "Set a price before publishing")
 
     try:
         published = repo.publish(event_id, owner_id=caller.user_id, now=now)

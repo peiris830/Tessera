@@ -1,7 +1,8 @@
 """Request and response shapes for the Mock Payment API.
 
-Amounts are integers in minor units (pence/cents): 1250 = 12.50. Integers can't pick up
-float rounding errors, which is why real providers do the same.
+Amounts are integers in the currency's smallest unit (pence/cents: 1250 GBP = 12.50; yen
+have none: 1250 JPY = ¥1,250). Integers can't pick up float rounding errors, which is why
+real providers do the same.
 
 `paymentMethod` is a test token, never card data. Each token makes the provider behave in a
 fixed way (see TestMethod), so tests and demos can choose the outcome per request.
@@ -31,9 +32,17 @@ class TestMethod(StrEnum):
 
 
 class Currency(StrEnum):
+    """The currencies Catalogue lets organisers sell in (same list)."""
+
     GBP = "GBP"
     EUR = "EUR"
     USD = "USD"
+    CAD = "CAD"
+    AUD = "AUD"
+    SGD = "SGD"
+    JPY = "JPY"  # no minor unit: amountMinor 2500 = ¥2,500
+    LKR = "LKR"
+    ZAR = "ZAR"
 
 
 class PaymentStatus(StrEnum):

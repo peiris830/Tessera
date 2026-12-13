@@ -41,6 +41,30 @@ class Venue(InputModel):
     city: str = Field(min_length=1, max_length=100)
 
 
+class Currency(StrEnum):
+    """Currencies organisers can sell in (those of the cities events are held in). Mock Payment
+    accepts the same list."""
+
+    GBP = "GBP"
+    EUR = "EUR"
+    USD = "USD"
+    CAD = "CAD"
+    AUD = "AUD"
+    SGD = "SGD"
+    JPY = "JPY"
+    LKR = "LKR"
+    ZAR = "ZAR"
+
+
+class Price(InputModel):
+    """The price of one place. `amountMinor` is an integer in the currency's smallest unit
+    (ISO 4217 exponent): 2500 GBP = £25.00, but 2500 JPY = ¥2,500 (yen have no decimals).
+    Integers avoid floating-point rounding errors. 0 means the event is free."""
+
+    amount_minor: int = Field(ge=0, le=100_000_000, examples=[2500])
+    currency: Currency
+
+
 def _require_future(value: datetime) -> datetime:
     if value <= datetime.now(UTC):
         raise ValueError("must be in the future")
@@ -85,6 +109,7 @@ class Event(BaseModel):
     created_at: AwareDatetime
     updated_at: AwareDatetime
     cover: Cover | None = None
+    price: Price | None = None  # None only on events created before prices existed
 
 
 class EventCreate(InputModel):
@@ -95,6 +120,7 @@ class EventCreate(InputModel):
     venue: Venue
     starts_at: FutureDatetime
     capacity: int = Field(gt=0, le=1_000_000)
+    price: Price
     cover_photo_id: PhotoId | None = Field(
         default=None, description="Unsplash photo ID from GET /v1/cover-photos"
     )
@@ -109,6 +135,7 @@ class EventUpdate(InputModel):
     venue: Venue | None = None
     starts_at: FutureDatetime | None = None
     capacity: int | None = Field(default=None, gt=0, le=1_000_000)
+    price: Price | None = None
     cover_photo_id: PhotoId | None = Field(
         default=None, description="Unsplash photo ID from GET /v1/cover-photos; null removes it"
     )
@@ -132,6 +159,9 @@ class EventOut(CamelModel):
     capacity: int
     status: EventStatus
     cover: Cover | None = None
+    price: Price | None = Field(
+        description="Price of one place; null only for events created before prices existed"
+    )
 
     @classmethod
     def from_event(cls, event: Event) -> "EventOut":
@@ -144,6 +174,7 @@ class EventOut(CamelModel):
             capacity=event.capacity,
             status=event.status,
             cover=event.cover,
+            price=event.price,
         )
 
 

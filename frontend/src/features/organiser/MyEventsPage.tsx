@@ -20,6 +20,7 @@ import type { Event } from '../../api/catalogue'
 import { EventCover } from '../../components/EventCover'
 import { SplitView } from '../../components/SplitView'
 import { formatEventDateShort } from '../../lib/datetime'
+import { formatPrice } from '../../lib/money'
 import { EventDetail } from '../events/EventDetail'
 import { EventStatusBadge } from '../events/EventStatusBadge'
 import { EventForm } from './EventForm'
@@ -115,6 +116,7 @@ export function MyEventsPage() {
             <Table.Th>Event</Table.Th>
             <Table.Th>Starts</Table.Th>
             <Table.Th ta="right">Cap.</Table.Th>
+            <Table.Th ta="right">Price</Table.Th>
             <Table.Th>Status</Table.Th>
             <Table.Th aria-label="Actions" />
           </Table.Tr>
@@ -154,6 +156,9 @@ export function MyEventsPage() {
               </Table.Td>
               <Table.Td ff="monospace" fz="xs" ta="right">
                 {e.capacity}
+              </Table.Td>
+              <Table.Td ff="monospace" fz="xs" ta="right" style={{ whiteSpace: 'nowrap' }}>
+                {formatPrice(e.price)}
               </Table.Td>
               <Table.Td>
                 <EventStatusBadge status={e.status} />

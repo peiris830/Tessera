@@ -3,8 +3,10 @@ import {
   Button,
   Group,
   NumberInput,
+  Select,
   SimpleGrid,
   Stack,
+  Switch,
   Text,
   Textarea,
   TextInput,
@@ -18,9 +20,10 @@ import { notifications } from '@mantine/notifications'
 import { IconLock, IconPhoto, IconPhotoOff } from '@tabler/icons-react'
 import dayjs from 'dayjs'
 import { useCallback, useState } from 'react'
-import { ApiRequestError, type Cover, type Event } from '../../api/catalogue'
+import { ApiRequestError, type Cover, type Currency, type Event } from '../../api/catalogue'
 import { EventCover } from '../../components/EventCover'
 import { HERO_ASPECT_RATIO, HERO_MAX_WIDTH } from '../../components/coverSizes'
+import { CURRENCIES, fractionDigits, fromMinorUnits, rememberCurrency } from '../../lib/money'
 import { EventStatusBadge } from '../events/EventStatusBadge'
 import { CoverPicker } from './CoverPicker'
 import { fieldError, type FormValues, toCreateBody, toFormValues, toUpdateBody } from './formMapping'
@@ -51,6 +54,10 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
   const [pickerOpen, setPickerOpen] = useState(false)
   // The form is uncontrolled (no re-render per keystroke), so the cover preview keeps a copy.
   const [cover, setCover] = useState<Cover | null>(event?.cover ?? null)
+  const [price, setPrice] = useState(() => {
+    const { currency, free } = toFormValues(event)
+    return { currency, free }
+  })
   const create = useCreateEvent()
   const update = useUpdateEvent(event?.eventId ?? '')
   const saving = create.isPending || update.isPending
@@ -61,6 +68,7 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
     onValuesChange: (values) => {
       setDirty(form.isDirty())
       setCover(values.cover)
+      setPrice({ currency: values.currency, free: values.free })
     },
     validate: {
       title: (v) => (v.trim() ? null : 'Title is required'),
@@ -69,6 +77,11 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
       startsAt: (v) => (v && dayjs(v).isAfter(dayjs()) ? null : 'Start date and time must be in the future'),
       capacity: (v) =>
         Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 1_000_000 ? null : 'Whole number between 1 and 1,000,000',
+      priceAmount: (v, values) => {
+        if (values.free) return null
+        const max = fromMinorUnits(100_000_000, values.currency)
+        return typeof v === 'number' && v > 0 && v <= max ? null : 'Enter a price, or switch on Free'
+      },
     },
   })
   const isDirty = useCallback(() => form.isDirty(), [form])
@@ -99,6 +112,7 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
     if (event === null) {
       create.mutate(toCreateBody(values), {
         onSuccess: (saved) => {
+          rememberCurrency(values.currency)
           markSaved(saved)
           notifications.show({ color: 'teal', title: 'Draft created', message: 'Only you can see it until you publish it.' })
           onCreated(saved)
@@ -216,6 +230,43 @@ export function EventForm({ event, onClose, onCreated, onReload }: EventFormProp
             }
             key={form.key('capacity')}
             {...form.getInputProps('capacity')}
+          />
+        </SimpleGrid>
+
+        <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
+          <Select
+            label="Currency"
+            data={CURRENCIES}
+            allowDeselect={false}
+            disabled={isPublished}
+            key={form.key('currency')}
+            {...form.getInputProps('currency')}
+            onChange={(value) => value && form.setFieldValue('currency', value as Currency)}
+          />
+          <NumberInput
+            label="Price per place"
+            description={price.free ? 'Free events skip payment' : undefined}
+            withAsterisk={!price.free}
+            min={0}
+            decimalScale={fractionDigits(price.currency)}
+            thousandSeparator=","
+            disabled={isPublished || price.free}
+            rightSection={
+              isPublished ? (
+                <Tooltip label="The price can't change after publishing: reservations rely on it">
+                  <IconLock size={16} aria-label="Price locked" />
+                </Tooltip>
+              ) : undefined
+            }
+            key={form.key('priceAmount')}
+            {...form.getInputProps('priceAmount')}
+          />
+          <Switch
+            label="Free event"
+            mt={{ sm: 32 }}
+            disabled={isPublished}
+            key={form.key('free')}
+            {...form.getInputProps('free', { type: 'checkbox' })}
           />
         </SimpleGrid>
 

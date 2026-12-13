@@ -9,6 +9,7 @@ const draft: Event = {
   venue: { name: 'Blue Room', city: 'London' },
   startsAt: '2027-07-12T18:30:00Z',
   capacity: 120,
+  price: { amountMinor: 2550, currency: 'GBP' },
   status: 'DRAFT',
 }
 
@@ -21,6 +22,7 @@ test('form values round-trip to an API body with an exact UTC instant', () => {
     venue: { name: 'Blue Room', city: 'London' },
     startsAt: '2027-07-12T18:30:00.000Z',
     capacity: 120,
+    price: { amountMinor: 2550, currency: 'GBP' },
   })
 })
 
@@ -78,10 +80,44 @@ test('capacity is never sent for a published event', () => {
   expect(toUpdateBody(draft, { ...toFormValues(draft), capacity: 999 })).toEqual({ capacity: 999 })
 })
 
+test('prices are shown in normal units and sent in smallest units', () => {
+  const values = toFormValues(draft)
+  expect(values).toMatchObject({ priceAmount: 25.5, currency: 'GBP', free: false })
+
+  expect(toCreateBody({ ...values, priceAmount: 4500, currency: 'JPY' }).price).toEqual({ amountMinor: 4500, currency: 'JPY' })
+  expect(toCreateBody({ ...values, free: true }).price).toEqual({ amountMinor: 0, currency: 'GBP' })
+})
+
+test('a free event opens with the Free switch on and no amount', () => {
+  const free = { ...draft, price: { amountMinor: 0, currency: 'EUR' as const } }
+
+  expect(toFormValues(free)).toMatchObject({ priceAmount: '', currency: 'EUR', free: true })
+})
+
+test('a new event starts in the last currency used', () => {
+  localStorage.setItem('tessera.lastCurrency', 'AUD')
+
+  expect(toFormValues(null).currency).toBe('AUD')
+  localStorage.clear()
+})
+
+test('a changed price is sent for drafts only', () => {
+  const published = { ...draft, status: 'PUBLISHED' as const }
+  const cheaper = (event: Event) => ({ ...toFormValues(event), priceAmount: 20 })
+
+  expect(toUpdateBody(draft, cheaper(draft))).toEqual({ price: { amountMinor: 2000, currency: 'GBP' } })
+  expect(toUpdateBody(draft, { ...toFormValues(draft), currency: 'EUR' })).toEqual({
+    price: { amountMinor: 2550, currency: 'EUR' },
+  })
+  expect(toUpdateBody(published, cheaper(published))).toBeNull()
+})
+
 test.each([
   ['body.venue.city: String should have at least 1 character', 'city', 'String should have at least 1 character'],
   ['body.startsAt: Value error, must be in the future', 'startsAt', 'Must be in the future'],
   ['body.capacity: Input should be greater than 0', 'capacity', 'Input should be greater than 0'],
+  ['body.price.amountMinor: Input should be greater than or equal to 0', 'priceAmount', 'Input should be greater than or equal to 0'],
+  ['body.price.currency: Input should be \'GBP\', \'EUR\'', 'currency', "Input should be 'GBP', 'EUR'"],
   ['body.coverPhotoId: Unsplash has no photo with this ID', 'cover', 'Unsplash has no photo with this ID'],
 ])('the API validation message "%s" lands on its field', (message, field, text) => {
   expect(fieldError(message)).toEqual({ field, message: text })

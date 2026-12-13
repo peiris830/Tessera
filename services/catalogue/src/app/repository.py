@@ -15,7 +15,7 @@ from typing import Any
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
-from app.models import Cover, Event, EventStatus, Venue
+from app.models import Cover, Event, EventStatus, Price, Venue
 from app.pagination import InvalidPageTokenError
 
 BY_STATUS_START = "by-status-start"
@@ -29,6 +29,7 @@ _UPDATABLE_ATTRS = {
     "starts_at": "startsAt",
     "capacity": "capacity",
     "cover": "cover",
+    "price": "price",
 }
 
 # Every write is conditional. `attribute_exists(eventId)` matters because UpdateItem is an
@@ -232,6 +233,8 @@ def _serialise(field: str, value: Any) -> Any:
         return {"name": value["name"], "city": value["city"]}
     if field == "cover":
         return _cover_item(value)
+    if field == "price":
+        return {"amountMinor": value["amount_minor"], "currency": str(value["currency"])}
     return value
 
 
@@ -254,6 +257,11 @@ def _to_item(event: Event) -> dict[str, Any]:
     }
     if event.cover is not None:
         item["cover"] = _cover_item(event.cover)
+    if event.price is not None:
+        item["price"] = {
+            "amountMinor": event.price.amount_minor,
+            "currency": event.price.currency.value,
+        }
     return item
 
 
@@ -270,4 +278,11 @@ def _from_item(item: dict[str, Any]) -> Event:
         created_at=item["createdAt"],
         updated_at=item["updatedAt"],
         cover=Cover.model_validate(item["cover"]) if item.get("cover") else None,
+        price=_price(item.get("price")),
     )
+
+
+def _price(item: dict[str, Any] | None) -> Price | None:
+    if not item:
+        return None
+    return Price(amount_minor=int(item["amountMinor"]), currency=item["currency"])

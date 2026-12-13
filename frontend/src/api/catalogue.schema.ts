@@ -190,6 +190,13 @@ export interface components {
             /** Totalpages */
             totalPages: number;
         };
+        /**
+         * Currency
+         * @description Currencies organisers can sell in (those of the cities events are held in). Mock Payment
+         *     accepts the same list.
+         * @enum {string}
+         */
+        Currency: "GBP" | "EUR" | "USD" | "CAD" | "AUD" | "SGD" | "JPY" | "LKR" | "ZAR";
         /** ErrorDetail */
         ErrorDetail: {
             /**
@@ -232,6 +239,7 @@ export interface components {
             startsAt: string;
             /** Capacity */
             capacity: number;
+            price: components["schemas"]["Price"];
             /**
              * Coverphotoid
              * @description Unsplash photo ID from GET /v1/cover-photos
@@ -256,6 +264,8 @@ export interface components {
             capacity: number;
             status: components["schemas"]["EventStatus"];
             cover?: components["schemas"]["Cover"] | null;
+            /** @description Price of one place; null only for events created before prices existed */
+            price: components["schemas"]["Price"] | null;
         };
         /** EventPage */
         EventPage: {
@@ -284,11 +294,26 @@ export interface components {
             startsAt?: string | null;
             /** Capacity */
             capacity?: number | null;
+            price?: components["schemas"]["Price"] | null;
             /**
              * Coverphotoid
              * @description Unsplash photo ID from GET /v1/cover-photos; null removes it
              */
             coverPhotoId?: string | null;
+        };
+        /**
+         * Price
+         * @description The price of one place. `amountMinor` is an integer in the currency's smallest unit
+         *     (ISO 4217 exponent): 2500 GBP = £25.00, but 2500 JPY = ¥2,500 (yen have no decimals).
+         *     Integers avoid floating-point rounding errors. 0 means the event is free.
+         */
+        Price: {
+            /**
+             * Amountminor
+             * @example 2500
+             */
+            amountMinor: number;
+            currency: components["schemas"]["Currency"];
         };
         /** Venue */
         Venue: {

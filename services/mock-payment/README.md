@@ -21,7 +21,8 @@ Gateway before the Lambda runs. No CORS: browsers never call it.
 | POST | `/v1/payments/{paymentId}/refunds` | full refund; `Idempotency-Key` required; `409 ALREADY_REFUNDED` / `PAYMENT_NOT_REFUNDABLE` |
 
 Charge body: `{"reservationId", "amountMinor", "currency", "paymentMethod"}`. Amounts are
-integers in minor units (`2500` = 25.00); currencies `GBP`, `EUR`, `USD`.
+integers in the currency's smallest unit (`2500` GBP = 25.00, `2500` JPY = ¥2,500); currencies
+`GBP`, `EUR`, `USD`, `CAD`, `AUD`, `SGD`, `JPY`, `LKR`, `ZAR` (the same list as Catalogue).
 
 ## Test payment methods
 

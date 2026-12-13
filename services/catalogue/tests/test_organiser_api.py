@@ -20,6 +20,7 @@ def new_event_body(**overrides) -> dict:
         "venue": {"name": "Test Arena", "city": "Testville"},
         "startsAt": future(),
         "capacity": 250,
+        "price": {"amountMinor": 2500, "currency": "GBP"},
     }
     return {**body, **overrides}
 
@@ -104,6 +105,11 @@ def test_unauthenticated_cannot_create_event(client, act_as):
         {"startsAt": "2030-01-01T00:00:00"},  # no timezone
         {"title": "   "},  # blank after stripping whitespace
         {"capacity": 0},
+        {"price": None},  # required
+        {"price": {"amountMinor": -1, "currency": "GBP"}},
+        {"price": {"amountMinor": 12.5, "currency": "GBP"}},  # minor units are whole numbers
+        {"price": {"amountMinor": 2500, "currency": "BTC"}},  # not a supported currency
+        {"price": {"amountMinor": 2500}},
         {"organiserId": "someone-else"},  # mass assignment attempt
         {"status": "PUBLISHED"},  # mass assignment attempt
         {"venue": {"name": "X", "city": "Y", "extra": "z"}},
@@ -155,6 +161,88 @@ def test_capacity_is_locked_after_publishing(client, repo, act_as):
     assert response.status_code == 409
     assert error_code(response) == "CAPACITY_LOCKED"
     assert repo.get(event.event_id).capacity == event.capacity
+
+
+def test_free_events_and_zero_decimal_currencies_are_stored_as_sent(client, act_as):
+    act_as(ORGANISER)
+    free = {"amountMinor": 0, "currency": "GBP"}
+    yen = {"amountMinor": 4500, "currency": "JPY"}  # ¥4,500: yen have no minor unit
+
+    for price in (free, yen):
+        response = client.post("/v1/events", json=new_event_body(price=price))
+
+        assert response.status_code == 201
+        event_id = response.json()["eventId"]
+        assert client.get(f"/v1/organisers/me/events/{event_id}").json()["price"] == price
+
+
+def test_owner_changes_the_price_of_a_draft(client, repo, act_as):
+    event = make_event(status=EventStatus.DRAFT)
+    repo.create(event)
+    act_as(ORGANISER)
+
+    response = client.patch(
+        f"/v1/events/{event.event_id}", json={"price": {"amountMinor": 0, "currency": "EUR"}}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["price"] == {"amountMinor": 0, "currency": "EUR"}
+    assert repo.get(event.event_id).price.currency == "EUR"
+
+
+def test_price_is_locked_after_publishing(client, repo, act_as):
+    event = make_event(status=EventStatus.PUBLISHED)
+    repo.create(event)
+    act_as(ORGANISER)
+    path = f"/v1/events/{event.event_id}"
+
+    changed = client.patch(path, json={"price": {"amountMinor": 999, "currency": "GBP"}})
+    unchanged = client.patch(path, json={"price": {"amountMinor": 2500, "currency": "GBP"}})
+
+    assert changed.status_code == 409
+    assert error_code(changed) == "PRICE_LOCKED"
+    assert unchanged.status_code == 200  # sending the same price isn't a change
+    assert repo.get(event.event_id).price.amount_minor == 2500
+
+
+def test_price_cannot_be_added_by_patch_once_published(client, repo, act_as):
+    event = make_event(status=EventStatus.PUBLISHED, price=None)  # from before prices existed
+    repo.create(event)
+    act_as(ORGANISER)
+
+    response = client.patch(
+        f"/v1/events/{event.event_id}", json={"price": {"amountMinor": 100, "currency": "GBP"}}
+    )
+
+    assert error_code(response) == "PRICE_LOCKED"
+
+
+def test_price_cannot_be_set_to_null(client, repo, act_as):
+    event = make_event(status=EventStatus.DRAFT)
+    repo.create(event)
+    act_as(ORGANISER)
+
+    response = client.patch(f"/v1/events/{event.event_id}", json={"price": None})
+
+    assert error_code(response) == "VALIDATION_ERROR"
+
+
+def test_draft_without_a_price_cannot_be_published(client, repo, act_as):
+    event = make_event(status=EventStatus.DRAFT, price=None)
+    repo.create(event)
+    act_as(ORGANISER)
+
+    response = client.post(f"/v1/events/{event.event_id}/publish")
+
+    assert response.status_code == 409
+    assert error_code(response) == "PRICE_REQUIRED"
+
+
+def test_events_from_before_prices_show_a_null_price(client, repo):
+    event = make_event(price=None)
+    repo.create(event)
+
+    assert client.get(f"/v1/events/{event.event_id}").json()["price"] is None
 
 
 def test_cancelled_event_cannot_be_updated(client, repo, act_as):

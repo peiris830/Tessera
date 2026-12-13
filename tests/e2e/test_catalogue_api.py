@@ -66,6 +66,7 @@ def new_event_body() -> dict[str, Any]:
         "venue": {"name": "Test Hall", "city": "Testville"},
         "startsAt": starts.isoformat(),
         "capacity": 100,
+        "price": {"amountMinor": 4500, "currency": "JPY"},  # ¥4,500: yen have no minor unit
     }
 
 
@@ -161,6 +162,7 @@ def test_event_lifecycle_and_visibility(http: httpx.Client, as_user, created_eve
     event = created.json()
     created_events.append(event["eventId"])
     assert event["status"] == "DRAFT"
+    assert event["price"] == {"amountMinor": 4500, "currency": "JPY"}
     assert created.headers["location"] == f"/v1/events/{event['eventId']}"
     path = f"/v1/events/{event['eventId']}"
 
@@ -182,6 +184,13 @@ def test_event_lifecycle_and_visibility(http: httpx.Client, as_user, created_eve
     hijack = http.patch(path, json={"title": "Hijacked"}, headers=other)
     assert hijack.status_code == 403
     assert hijack.json()["error"]["code"] == "NOT_EVENT_OWNER"
+
+    # Reservation copies the price on the first booking, so it can't change any more.
+    repriced = http.patch(
+        path, json={"price": {"amountMinor": 100, "currency": "JPY"}}, headers=owner
+    )
+    assert repriced.status_code == 409
+    assert repriced.json()["error"]["code"] == "PRICE_LOCKED"
 
     # It shows up when an attendee browses (follow pages until found).
     assert _browse_contains(http, attendee, event["eventId"])

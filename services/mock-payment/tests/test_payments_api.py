@@ -68,7 +68,7 @@ def test_malformed_idempotency_key_is_rejected(client):
         {"paymentMethod": "4242424242424242"},  # a card number is not a test method
         {"amountMinor": 0},
         {"amountMinor": 12.5},
-        {"currency": "JPY"},
+        {"currency": "BTC"},
         {"reservationId": ""},
         {"cardNumber": "4242424242424242"},  # unknown fields are refused, not ignored
     ],

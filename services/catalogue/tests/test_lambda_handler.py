@@ -72,6 +72,7 @@ def create_body() -> dict:
         "venue": {"name": "Hall", "city": "Town"},
         "startsAt": starts,
         "capacity": 10,
+        "price": {"amountMinor": 1500, "currency": "USD"},
     }
 
 

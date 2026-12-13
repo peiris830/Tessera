@@ -1422,3 +1422,38 @@ and broken bodies.
   provider error leaves nothing to find; `pm_timeout` times out the client after 3 s and the
   lookup then shows `SUCCEEDED`; `pm_malformed` returns broken JSON and a retry the real
   payment. Full repo suite 59 passed; TTL `ENABLED`; no error lines in the Lambda log.
+
+## Phase 1 – Step 6b-2a: a price on every event
+
+**What:** events now have `price: {amountMinor, currency}`. Catalogue validates and stores it,
+Mock Payment accepts the same currencies, and the organiser form and the Browse pages show it.
+Deployed: Catalogue, Mock Payment, frontend.
+
+**Design (agreed):**
+- One price per place, as an integer in the currency's smallest unit; `0` = free.
+- Nine currencies, those of the seed cities (GBP, EUR, USD, CAD, AUD, SGD, JPY, LKR, ZAR),
+  chosen by the organiser; the form starts with the last one used.
+- Required on create; locked once published (`409 PRICE_LOCKED`), like capacity, because
+  Reservation will copy it with the capacity on an event's first booking (ADR 0003) instead of
+  asking Catalogue on every hold. A draft without a price can't be published
+  (`PRICE_REQUIRED`); events from before this step return `price: null` until the backfill.
+- Planned as backend first, frontend later, but they had to ship together: the old form would
+  have got a 422 on every create as soon as the API required a price.
+
+**Concepts:**
+- **Minor units / ISO 4217 exponent:** money as integers avoids float rounding, but "minor
+  unit" differs per currency: pence for GBP (2 decimals), none for JPY. The frontend asks
+  `Intl.NumberFormat(...).resolvedOptions().maximumFractionDigits` instead of keeping a table,
+  and rounds when converting (`19.99 * 100` is `1998.9999…` in floating point).
+- **A contract test between services:** Catalogue and Mock Payment can't share code, so
+  `tests/contracts/test_currencies.py` compares the `Currency` enums in their generated
+  OpenAPI specs. A currency one sells in and the other can't charge would fail the build.
+
+**Verified:**
+- 165 Catalogue tests (create/PATCH/publish rules, free, JPY, invalid prices, null, legacy
+  events), 59 Mock Payment, 101 Vitest (`lib/money.ts`, form mapping, price fields and their
+  lock, prices on Browse and detail), contract test; ruff, tsc, oxlint clean.
+- Deployed; repo suite 60 passed (e2e create with a JPY price, `PRICE_LOCKED` after publishing);
+  the hosted site serves the new build; no errors in the Catalogue log.
+- Known until 6b-2b: existing events show "Price not set" and `seed_events.py` can't create
+  events (no price yet).

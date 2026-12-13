@@ -510,6 +510,23 @@ components:
       - page
       - totalPages
       title: CoverSearchPage
+    Currency:
+      type: string
+      enum:
+      - GBP
+      - EUR
+      - USD
+      - CAD
+      - AUD
+      - SGD
+      - JPY
+      - LKR
+      - ZAR
+      title: Currency
+      description: 'Currencies organisers can sell in (those of the cities events
+        are held in). Mock Payment
+
+        accepts the same list.'
     ErrorDetail:
       properties:
         code:
@@ -564,6 +581,8 @@ components:
           maximum: 1000000.0
           exclusiveMinimum: 0.0
           title: Capacity
+        price:
+          $ref: '#/components/schemas/Price'
         coverPhotoId:
           anyOf:
           - type: string
@@ -580,6 +599,7 @@ components:
       - venue
       - startsAt
       - capacity
+      - price
       title: EventCreate
       description: POST /v1/events body. The server sets eventId, organiserId, status
         and timestamps.
@@ -609,6 +629,12 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Cover'
           - type: 'null'
+        price:
+          anyOf:
+          - $ref: '#/components/schemas/Price'
+          - type: 'null'
+          description: Price of one place; null only for events created before prices
+            existed
       type: object
       required:
       - eventId
@@ -618,6 +644,7 @@ components:
       - startsAt
       - capacity
       - status
+      - price
       title: EventOut
     EventPage:
       properties:
@@ -674,6 +701,10 @@ components:
             exclusiveMinimum: 0.0
           - type: 'null'
           title: Capacity
+        price:
+          anyOf:
+          - $ref: '#/components/schemas/Price'
+          - type: 'null'
         coverPhotoId:
           anyOf:
           - type: string
@@ -689,6 +720,30 @@ components:
       description: 'PATCH /v1/events/{id} body. Only the fields sent are changed.
 
         `coverPhotoId: null` removes the cover; other fields can''t be null.'
+    Price:
+      properties:
+        amountMinor:
+          type: integer
+          maximum: 100000000.0
+          minimum: 0.0
+          title: Amountminor
+          examples:
+          - 2500
+        currency:
+          $ref: '#/components/schemas/Currency'
+      additionalProperties: false
+      type: object
+      required:
+      - amountMinor
+      - currency
+      title: Price
+      description: 'The price of one place. `amountMinor` is an integer in the currency''s
+        smallest unit
+
+        (ISO 4217 exponent): 2500 GBP = £25.00, but 2500 JPY = ¥2,500 (yen have no
+        decimals).
+
+        Integers avoid floating-point rounding errors. 0 means the event is free.'
     Venue:
       properties:
         name:

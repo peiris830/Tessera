@@ -278,7 +278,14 @@ components:
       - GBP
       - EUR
       - USD
+      - CAD
+      - AUD
+      - SGD
+      - JPY
+      - LKR
+      - ZAR
       title: Currency
+      description: The currencies Catalogue lets organisers sell in (same list).
     ErrorDetail:
       properties:
         code:

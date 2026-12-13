@@ -228,6 +228,21 @@ README.md                overview, prerequisites, config variable names, deploy/
   and `api-id`; Reservation gets `execute-api:Invoke` in 6c (stdlib urllib + botocore
   SigV4Auth). Amounts in minor units. Split: 6b-1 service + deploy + e2e, 6b-2 event price
   (`price {amountMinor, currency}`) in Catalogue.
+- 6b-2 (agreed): one price per event `price {amountMinor, currency}` (integer in the currency's
+  smallest unit, ISO 4217 exponent: JPY has none); `amountMinor: 0` = free (6c skips payment;
+  Mock Payment still requires ≥ 1); required on create, PATCH only while DRAFT (409
+  `PRICE_LOCKED` once published; Reservation snapshots it with capacity on the counter, so no
+  per-hold Catalogue call); organiser picks one of 9 currencies (GBP, EUR, USD, CAD, AUD, SGD,
+  JPY, LKR, ZAR; Mock Payment's list matches; form remembers the last one); older items
+  return `price: null` (6c refuses holds on them: `EVENT_NOT_BOOKABLE`); existing events get
+  prices by a one-off backfill (`scripts/backfill_prices.py`: `--dry-run`, conditional
+  `attribute_not_exists(price)`, currency from `venue.city`, unknown city → GBP, price stable
+  per event ID), keeping their IDs; pricing rules shared with the seed generator. UI: amount
+  in normal units + currency select + Free switch, disabled once published; "£25.00" / "Free"
+  on Browse and detail in the viewer's locale; no price filter yet. Revenue is reported per
+  currency in Phase 3 (no FX). Split: 6b-2a API + Mock Payment currencies + the form and
+  price display (they must ship together: the new API rejects creates without a price),
+  6b-2b seed prices + backfill run.
 - Synthetic users have made-up names: attendees `amara.okafor`, `liam.chen` + 10 more,
   organisers `maya.patel`, `daniel.okoro`, staff `jonas.berg` (all `@example.com`; groups in
   `scripts/synthetic_users.py` and Cognito). seed_users.py deletes the old numbered accounts.
@@ -313,7 +328,12 @@ README.md                overview, prerequisites, config variable names, deploy/
       403 and pm_timeout lookup; TTL enabled): `services/mock-payment` (`payments.py` claim →
       act → record in one transaction, `repository.py`, `routes.py`), IAM-only template,
       `deploy.ps1 mock-payment`, `tests/e2e/test_mock_payment_api.py` (httpx + botocore SigV4)
-    - [ ] 6b-2: event price in Catalogue (API, organiser form, seed, types)
+    - [ ] 6b-2: event price in Catalogue
+      - [x] 6b-2a (deployed: Catalogue, Mock Payment, frontend; 165 Catalogue + 59 Mock
+        Payment + 101 Vitest tests, repo suite 60 incl. e2e PRICE_LOCKED): `Price`/`Currency` models, `PRICE_LOCKED`, `PRICE_REQUIRED`, Mock Payment
+        currencies, `tests/contracts` (same currency list in both specs), `lib/money.ts`, form
+        price fields, price on Browse/detail/organiser table, e2e bodies with prices
+      - [ ] 6b-2b: seed prices, backfill existing events (seeding fails until then: price required)
   - [ ] 6c: confirm + compensation + `IssueTicket` SQS queue (+DLQ)
   - [ ] 6d: Ticketing service (SQS consumer, idempotent issuance, get tickets, scan)
   - [ ] 6e: frontend reserve → pay → ticket flow, My tickets, staff scan page
