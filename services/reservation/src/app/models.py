@@ -29,9 +29,30 @@ class InputModel(CamelModel):
 
 class ReservationStatus(StrEnum):
     HELD = "HELD"  # a place is held until expiresAt
+    PAYMENT_PENDING = "PAYMENT_PENDING"  # being paid for: the place stays held, even past expiry
+    CONFIRMED = "CONFIRMED"  # paid (or free): the place is the attendee's
     RELEASED = "RELEASED"  # the attendee gave the place back
     EXPIRED = "EXPIRED"  # the hold ran out; the place went back to the pool
-    # CONFIRMED and FAILED arrive with payment in step 6c.
+
+
+@dataclass(frozen=True)
+class Price:
+    """One place's price, copied from Catalogue: an integer in the currency's smallest unit."""
+
+    amount_minor: int
+    currency: str
+
+    @property
+    def is_free(self) -> bool:
+        return self.amount_minor == 0
+
+
+@dataclass(frozen=True)
+class PaymentError:
+    """Why the last payment attempt didn't charge, for the attendee ("Card declined")."""
+
+    code: str
+    message: str
 
 
 @dataclass(frozen=True)
@@ -43,6 +64,18 @@ class Reservation:
     created_at: datetime
     updated_at: datetime
     expires_at: datetime
+    price: Price | None = None  # None only for holds placed before prices existed
+    payment_attempt: int = 0  # attempts started; the Idempotency-Key is <id>:<attempt>
+    payment_started_at: datetime | None = None
+    payment_id: str | None = None
+    confirmed_at: datetime | None = None
+    last_payment_error: PaymentError | None = None
+    correlation_id: str | None = None  # of the confirm request, for the IssueTicket message
+
+    @property
+    def payment_key(self) -> str:
+        """Mock Payment Idempotency-Key of the current attempt."""
+        return f"{self.reservation_id}:{self.payment_attempt}"
 
     def is_expired_hold(self, now: datetime) -> bool:
         return self.status == ReservationStatus.HELD and now >= self.expires_at
@@ -63,10 +96,34 @@ class Counter:
     held: int
     confirmed: int
     starts_at: str  # ISO UTC; holds are refused once the event has started
+    price: Price | None = None  # snapshot from Catalogue (locked once published)
 
 
 class ReservationCreate(InputModel):
     event_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
+
+
+class ConfirmRequest(InputModel):
+    payment_method: str = Field(
+        pattern=r"^pm_[a-z_]{1,40}$",
+        description="A Mock Payment test method (pm_success, pm_declined, ...); never card data",
+        examples=["pm_success"],
+    )
+
+
+class PriceOut(CamelModel):
+    amount_minor: int = Field(description="In the currency's smallest unit (JPY has none)")
+    currency: str = Field(examples=["GBP"])
+
+
+class PaymentOut(CamelModel):
+    payment_id: str | None = Field(description="Mock Payment's ID, once a charge succeeded")
+    attempts: int
+
+
+class PaymentErrorOut(CamelModel):
+    code: str = Field(examples=["CARD_DECLINED"])
+    message: str
 
 
 class ReservationOut(CamelModel):
@@ -76,9 +133,16 @@ class ReservationOut(CamelModel):
     created_at: datetime
     updated_at: datetime
     expires_at: datetime = Field(description="When a HELD reservation stops holding its place")
+    price: PriceOut | None = Field(description="null only for holds placed before prices")
+    confirmed_at: datetime | None = None
+    payment: PaymentOut
+    last_payment_error: PaymentErrorOut | None = Field(
+        default=None, description="Why the last attempt didn't charge; the hold is kept"
+    )
 
     @classmethod
     def from_reservation(cls, reservation: Reservation, now: datetime) -> "ReservationOut":
+        price, error = reservation.price, reservation.last_payment_error
         return cls(
             reservation_id=reservation.reservation_id,
             event_id=reservation.event_id,
@@ -86,6 +150,16 @@ class ReservationOut(CamelModel):
             created_at=reservation.created_at,
             updated_at=reservation.updated_at,
             expires_at=reservation.expires_at,
+            price=PriceOut(amount_minor=price.amount_minor, currency=price.currency)
+            if price
+            else None,
+            confirmed_at=reservation.confirmed_at,
+            payment=PaymentOut(
+                payment_id=reservation.payment_id, attempts=reservation.payment_attempt
+            ),
+            last_payment_error=PaymentErrorOut(code=error.code, message=error.message)
+            if error
+            else None,
         )
 
 

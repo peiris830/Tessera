@@ -243,6 +243,37 @@ README.md                overview, prerequisites, config variable names, deploy/
   currency in Phase 3 (no FX). Split: 6b-2a API + Mock Payment currencies + the form and
   price display (they must ship together: the new API rejects creates without a price),
   6b-2b seed prices + backfill run.
+- 6c (agreed): counter snapshots `price` with capacity (null price → 409 `EVENT_NOT_BOOKABLE`;
+  counters created before prices fetch it once, `attribute_not_exists(price)`); the hold copies
+  the price onto the reservation (confirm charges what the attendee saw). `POST
+  /v1/reservations/{id}/confirm {paymentMethod}`: HELD → `PAYMENT_PENDING` (condition `status =
+  HELD AND expiresAt > now`; lazy expiry ignores it, release 409) → charge → one transaction
+  CONFIRMED + counter `held-1, confirmed+1` + delete the guard. Decline keeps the hold (402
+  `PAYMENT_DECLINED`, back to HELD, retry another method until expiry; max 5 attempts, 409
+  `TOO_MANY_PAYMENT_ATTEMPTS`); Idempotency-Key `<reservationId>:<attempt>` (`paymentAttempt` on
+  the reservation). Mock Payment via urllib + botocore SigV4Auth, 5 s timeout, Lambda 20 s:
+  201 → confirm; 402 → HELD; 500 PROVIDER_ERROR → HELD + 502; timeout/malformed/connection →
+  re-POST with the same key once, still unknown or 409 in progress → 202 `PAYMENT_PENDING` (call
+  confirm again). Pending > 30 s is recovered on the next confirm/GET via lookup by key
+  (charged → confirm, not found → HELD or EXPIRED, in progress → leave); Phase 2 sweeps the
+  rest. Compensation: if the finishing transaction fails after a charge (recovery returned the
+  place meanwhile) → refund (key `refund:<reservationId>:<attempt>`), 409 `HOLD_EXPIRED` (unit
+  tests with injected faults). Free events confirm without payment; confirming a CONFIRMED
+  reservation returns 200 unchanged. No `FAILED` status. ReservationOut adds `price`,
+  `confirmedAt`, `payment {paymentId, attempts}`, `lastPaymentError {code, message}`. Role gets
+  `execute-api:Invoke` on `<apiId>/*/*/v1/payments*` (api-id via an
+  `AWS::SSM::Parameter::Value<String>` template parameter). `IssueTicket` via a transactional
+  outbox: DynamoDB Stream on the reservations table → forwarder Lambda (event source mapping
+  filter: became CONFIRMED) → SQS, envelope `{eventId, eventType: IssueTicket, version,
+  occurredAt, correlationId, data {reservationId, eventId, userId}}`, correlation ID also as a
+  message attribute (stored on the reservation at confirm); duplicates OK (Ticketing dedups on
+  reservationId). Queue owned by the consumer: `tessera-<env>-ticketing` stack starts with only
+  the `issue-ticket` queue + DLQ (5 receives, 14-day retention) + SSM `ticketing/
+  issue-ticket-queue-url`/`-arn`; 6d adds the consumer; DLQ alarm in Step 7. ADR 0006 (outbox +
+  queue ownership). Split: 6c-1 price snapshot + confirm + payment client + recovery + refund
+  (deploy Reservation, e2e: success, decline → retry, pm_timeout 202 → confirm, pm_error, free,
+  release while pending refused); 6c-2 Ticketing stack + stream + forwarder (e2e finds the
+  message by reservationId).
 - Synthetic users have made-up names: attendees `amara.okafor`, `liam.chen` + 10 more,
   organisers `maya.patel`, `daniel.okoro`, staff `jonas.berg` (all `@example.com`; groups in
   `scripts/synthetic_users.py` and Cognito). seed_users.py deletes the old numbered accounts.
@@ -338,7 +369,14 @@ README.md                overview, prerequisites, config variable names, deploy/
         box-office rounding, SHA-256 of the key → stable price) used by the seed generator and
         `scripts/backfill_prices.py`; Mock Payment's max `amountMinor` raised 10M → 100M to
         match Catalogue (an LKR summit is 18M), contract test `tests/contracts/test_prices.py`
-  - [ ] 6c: confirm + compensation + `IssueTicket` SQS queue (+DLQ)
+  - [ ] 6c: confirm + compensation + `IssueTicket` SQS queue (+DLQ) (design agreed)
+    - [x] 6c-1 (deployed; 198 Reservation unit tests, 9 confirm e2e, repo suite 266): price
+      snapshot on counter + hold, `confirmations.py` (HELD → PAYMENT_PENDING → CONFIRMED,
+      decline back to HELD, 5 attempts, 30 s recovery by key lookup, refund on a failed finish),
+      `payments.py` (urllib + SigV4, same-key retry once), role `execute-api:Invoke` on
+      `/v1/payments*`, Lambda timeout 20 s; `pm_timeout` confirms on the first call (same-key
+      replay), the 202 path is unit-tested
+    - [ ] 6c-2: Ticketing stack (queue + DLQ), reservations stream + forwarder Lambda
   - [ ] 6d: Ticketing service (SQS consumer, idempotent issuance, get tickets, scan)
   - [ ] 6e: frontend reserve → pay → ticket flow, My tickets, staff scan page
 - [ ] Later (after step 4): local dev environment: docker-compose with DynamoDB Local,

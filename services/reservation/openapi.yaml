@@ -30,7 +30,9 @@ paths:
         (10 minutes).
 
 
-        409 codes: SOLD_OUT, EVENT_STARTED, EVENT_NOT_BOOKABLE (cancelled), ACTIVE_HOLD_EXISTS
+        409 codes: SOLD_OUT, EVENT_STARTED, EVENT_NOT_BOOKABLE (cancelled or unpriced),
+
+        ACTIVE_HOLD_EXISTS
 
         (one active hold per attendee per event; `Location` points at the existing
         one).'
@@ -152,7 +154,10 @@ paths:
       tags:
       - reservations
       summary: Get Reservation
-      description: One of the caller's reservations.
+      description: 'One of the caller''s reservations. A payment left pending by an
+        interrupted confirm is
+
+        settled here once it''s old enough (see confirm).'
       operationId: get_reservation_v1_reservations__reservation_id__get
       parameters:
       - name: reservation_id
@@ -188,6 +193,106 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: Request failed validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      security:
+      - cognitoJwt: []
+  /v1/reservations/{reservation_id}/confirm:
+    post:
+      tags:
+      - reservations
+      summary: Confirm Reservation
+      description: 'Pay for a held place (free events skip payment) and make it the
+        attendee''s: 200
+
+        CONFIRMED. Safe to retry: a CONFIRMED reservation is returned unchanged.
+
+
+        402 PAYMENT_DECLINED and 502 PAYMENT_PROVIDER_ERROR keep the hold: try again
+        (another
+
+        method) until it expires. 409 codes: HOLD_EXPIRED (a charge made too late
+        is refunded),
+
+        RESERVATION_NOT_HELD, EVENT_NOT_BOOKABLE, TOO_MANY_PAYMENT_ATTEMPTS (5).'
+      operationId: confirm_reservation_v1_reservations__reservation_id__confirm_post
+      parameters:
+      - name: reservation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Reservation Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationOut'
+        '202':
+          description: 'Payment outcome not known yet (PAYMENT_PENDING): call confirm
+            again in a few seconds'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationOut'
+        '401':
+          description: No valid identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '402':
+          description: 'Payment declined: nothing was charged and the hold is kept;
+            try another method'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Signed in, but not allowed (wrong role or not the owner)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Conflict with the current state (sold out, hold already exists,
+            not held...)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Request failed validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: 'The payment service failed: nothing was charged and the hold
+            is kept; try again'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: 'A dependency (Catalogue) is unavailable, or too many competing
+            requests: retry'
           content:
             application/json:
               schema:
@@ -260,6 +365,21 @@ paths:
       - cognitoJwt: []
 components:
   schemas:
+    ConfirmRequest:
+      properties:
+        paymentMethod:
+          type: string
+          pattern: ^pm_[a-z_]{1,40}$
+          title: Paymentmethod
+          description: A Mock Payment test method (pm_success, pm_declined, ...);
+            never card data
+          examples:
+          - pm_success
+      additionalProperties: false
+      type: object
+      required:
+      - paymentMethod
+      title: ConfirmRequest
     ErrorDetail:
       properties:
         code:
@@ -291,6 +411,53 @@ components:
       required:
       - error
       title: ErrorResponse
+    PaymentErrorOut:
+      properties:
+        code:
+          type: string
+          title: Code
+          examples:
+          - CARD_DECLINED
+        message:
+          type: string
+          title: Message
+      type: object
+      required:
+      - code
+      - message
+      title: PaymentErrorOut
+    PaymentOut:
+      properties:
+        paymentId:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Paymentid
+          description: Mock Payment's ID, once a charge succeeded
+        attempts:
+          type: integer
+          title: Attempts
+      type: object
+      required:
+      - paymentId
+      - attempts
+      title: PaymentOut
+    PriceOut:
+      properties:
+        amountMinor:
+          type: integer
+          title: Amountminor
+          description: In the currency's smallest unit (JPY has none)
+        currency:
+          type: string
+          title: Currency
+          examples:
+          - GBP
+      type: object
+      required:
+      - amountMinor
+      - currency
+      title: PriceOut
     ReservationCreate:
       properties:
         eventId:
@@ -327,6 +494,24 @@ components:
           format: date-time
           title: Expiresat
           description: When a HELD reservation stops holding its place
+        price:
+          anyOf:
+          - $ref: '#/components/schemas/PriceOut'
+          - type: 'null'
+          description: null only for holds placed before prices
+        confirmedAt:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Confirmedat
+        payment:
+          $ref: '#/components/schemas/PaymentOut'
+        lastPaymentError:
+          anyOf:
+          - $ref: '#/components/schemas/PaymentErrorOut'
+          - type: 'null'
+          description: Why the last attempt didn't charge; the hold is kept
       type: object
       required:
       - reservationId
@@ -335,6 +520,8 @@ components:
       - createdAt
       - updatedAt
       - expiresAt
+      - price
+      - payment
       title: ReservationOut
     ReservationPage:
       properties:
@@ -357,6 +544,8 @@ components:
       type: string
       enum:
       - HELD
+      - PAYMENT_PENDING
+      - CONFIRMED
       - RELEASED
       - EXPIRED
       title: ReservationStatus

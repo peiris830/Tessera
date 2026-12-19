@@ -7,6 +7,7 @@ import pytest
 
 from app.catalogue import RETRY_WAIT_SECONDS, CatalogueClient, CatalogueUnavailableError
 from app.correlation import HEADER, set_correlation_id
+from app.models import Price
 
 EVENT = {
     "eventId": "evt-1",
@@ -14,6 +15,7 @@ EVENT = {
     "status": "PUBLISHED",
     "capacity": 120,
     "startsAt": "2026-12-20T19:00:00Z",
+    "price": {"amountMinor": 4500, "currency": "JPY"},
 }
 
 
@@ -142,3 +144,30 @@ def test_definite_answers_are_not_retried(status):
         pass
 
     assert fetch.calls == 1 and sleeps == []
+
+
+def test_reads_the_price_or_null():
+    assert client(FakeFetch()).get_event("evt-1").price == Price(4500, "JPY")
+    assert client(FakeFetch(body={**EVENT, "price": None})).get_event("evt-1").price is None
+    assert (
+        client(FakeFetch(body={k: v for k, v in EVENT.items() if k != "price"}))
+        .get_event("evt-1")
+        .price
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "price",
+    [
+        {"amountMinor": -1, "currency": "GBP"},
+        {"amountMinor": 12.5, "currency": "GBP"},
+        {"amountMinor": True, "currency": "GBP"},
+        {"amountMinor": 100, "currency": "pounds"},
+        {"amountMinor": 100},
+        "free",
+    ],
+)
+def test_a_malformed_price_is_unavailable_not_free(price):
+    with pytest.raises(CatalogueUnavailableError):
+        client(FakeFetch(body={**EVENT, "price": price})).get_event("evt-1")

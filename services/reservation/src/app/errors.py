@@ -32,8 +32,10 @@ _DESCRIPTIONS = {
     401: "No valid identity",
     403: "Signed in, but not allowed (wrong role or not the owner)",
     404: "Not found",
+    402: "Payment declined: nothing was charged and the hold is kept; try another method",
     409: "Conflict with the current state (sold out, hold already exists, not held...)",
     422: "Request failed validation",
+    502: "The payment service failed: nothing was charged and the hold is kept; try again",
     503: "A dependency (Catalogue) is unavailable, or too many competing requests: retry",
 }
 
@@ -48,6 +50,7 @@ def error_responses(*status_codes: int) -> dict[int | str, dict[str, Any]]:
 _CODES = {
     400: "BAD_REQUEST",
     401: "UNAUTHORIZED",
+    402: "PAYMENT_REQUIRED",
     403: "FORBIDDEN",
     404: "NOT_FOUND",
     405: "METHOD_NOT_ALLOWED",
@@ -55,6 +58,7 @@ _CODES = {
     422: "VALIDATION_ERROR",
     429: "TOO_MANY_REQUESTS",
     500: "INTERNAL_ERROR",
+    502: "BAD_GATEWAY",
     503: "SERVICE_UNAVAILABLE",
 }
 

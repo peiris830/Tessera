@@ -4,7 +4,8 @@ from datetime import timedelta
 
 import pytest
 
-from tests.conftest import ATTENDEE, ORGANISER, OTHER_ATTENDEE
+from app.payments import Outcome, PaymentResult
+from tests.conftest import ATTENDEE, ORGANISER, OTHER_ATTENDEE, succeeded
 
 
 def assert_error(response, status: int, code: str) -> None:
@@ -32,7 +33,13 @@ def test_reserve_returns_201_held_with_location(client, catalogue):
         "createdAt",
         "updatedAt",
         "expiresAt",
+        "price",
+        "confirmedAt",
+        "payment",
+        "lastPaymentError",
     }  # no userId: it's always the caller
+    assert body["price"] == {"amountMinor": 2500, "currency": "GBP"}  # copied from the event
+    assert body["payment"] == {"paymentId": None, "attempts": 0}
     assert response.headers["location"] == f"/v1/reservations/{body['reservationId']}"
 
 
@@ -194,3 +201,143 @@ def test_no_identity_is_401(client, act_as):
     act_as(None)
 
     assert_error(reserve(client, "e1"), 401, "UNAUTHENTICATED")
+
+
+# ---------------------------------------------------------------- confirm
+
+
+def confirm(client, reservation_id: str, method: str = "pm_success"):
+    return client.post(f"/v1/reservations/{reservation_id}/confirm", json={"paymentMethod": method})
+
+
+def held_id(client, catalogue, **event) -> str:
+    return reserve(client, catalogue.add(**event)).json()["reservationId"]
+
+
+def test_confirm_returns_200_confirmed(client, catalogue):
+    reservation_id = held_id(client, catalogue)
+
+    response = confirm(client, reservation_id)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "CONFIRMED"
+    assert body["payment"] == {"paymentId": "pay-1", "attempts": 1}
+    assert body["confirmedAt"] is not None and body["lastPaymentError"] is None
+    assert confirm(client, reservation_id).json() == body  # safe to retry
+
+
+def test_declined_is_402_and_the_reservation_shows_why(client, catalogue, payments):
+    reservation_id = held_id(client, catalogue)
+    payments.next = [PaymentResult(Outcome.DECLINED, code="CARD_DECLINED", message="Declined")]
+
+    assert_error(confirm(client, reservation_id, "pm_declined"), 402, "PAYMENT_DECLINED")
+
+    body = client.get(f"/v1/reservations/{reservation_id}").json()
+    assert body["status"] == "HELD"
+    assert body["lastPaymentError"] == {"code": "CARD_DECLINED", "message": "Declined"}
+
+
+def test_provider_error_is_502(client, catalogue, payments):
+    reservation_id = held_id(client, catalogue)
+    payments.next = [PaymentResult(Outcome.PROVIDER_ERROR, code="PROVIDER_ERROR")]
+
+    assert_error(confirm(client, reservation_id, "pm_error"), 502, "PAYMENT_PROVIDER_ERROR")
+
+
+def test_unknown_outcome_is_202_payment_pending(client, catalogue, payments):
+    reservation_id = held_id(client, catalogue)
+    payments.next = [PaymentResult(Outcome.UNKNOWN)]
+
+    response = confirm(client, reservation_id, "pm_timeout")
+
+    assert response.status_code == 202
+    assert response.json()["status"] == "PAYMENT_PENDING"
+
+
+def test_get_settles_a_stale_pending_payment(client, catalogue, payments, clock):
+    reservation_id = held_id(client, catalogue)
+    payments.next = [PaymentResult(Outcome.UNKNOWN)]
+    confirm(client, reservation_id, "pm_timeout")
+    assert client.get(f"/v1/reservations/{reservation_id}").json()["status"] == "PAYMENT_PENDING"
+
+    payments.lookups[f"{reservation_id}:1"] = succeeded("pay-late")
+    clock.advance(seconds=31)
+
+    body = client.get(f"/v1/reservations/{reservation_id}").json()
+    assert body["status"] == "CONFIRMED" and body["payment"]["paymentId"] == "pay-late"
+
+
+def test_get_still_answers_when_mock_payment_is_down(client, catalogue, payments, clock):
+    reservation_id = held_id(client, catalogue)
+    payments.next = [PaymentResult(Outcome.UNKNOWN)]
+    confirm(client, reservation_id, "pm_timeout")
+    clock.advance(seconds=31)
+
+    def down(key):
+        raise OSError("unreachable")
+
+    payments.lookup = down
+
+    response = client.get(f"/v1/reservations/{reservation_id}")
+    assert response.status_code == 200 and response.json()["status"] == "PAYMENT_PENDING"
+
+
+def test_confirm_after_expiry_is_409_hold_expired(client, catalogue, clock):
+    reservation_id = held_id(client, catalogue)
+    clock.advance(minutes=11)
+
+    assert_error(confirm(client, reservation_id), 409, "HOLD_EXPIRED")
+
+
+def test_confirm_released_is_409_not_held(client, catalogue):
+    reservation_id = held_id(client, catalogue)
+    client.post(f"/v1/reservations/{reservation_id}/release")
+
+    assert_error(confirm(client, reservation_id), 409, "RESERVATION_NOT_HELD")
+
+
+def test_release_while_paying_is_409(client, catalogue, payments):
+    reservation_id = held_id(client, catalogue)
+    payments.next = [PaymentResult(Outcome.UNKNOWN)]
+    confirm(client, reservation_id, "pm_timeout")
+
+    response = client.post(f"/v1/reservations/{reservation_id}/release")
+    assert_error(response, 409, "RESERVATION_NOT_HELD")
+
+
+def test_too_many_attempts_is_409(client, catalogue, payments):
+    reservation_id = held_id(client, catalogue)
+    payments.next = [PaymentResult(Outcome.DECLINED, code="CARD_DECLINED", message="x")] * 5
+    for _ in range(5):
+        confirm(client, reservation_id, "pm_declined")
+
+    assert_error(confirm(client, reservation_id), 409, "TOO_MANY_PAYMENT_ATTEMPTS")
+
+
+def test_confirm_someone_elses_is_403_and_unknown_is_404(client, catalogue, act_as):
+    reservation_id = held_id(client, catalogue)
+    act_as(OTHER_ATTENDEE)
+
+    assert_error(confirm(client, reservation_id), 403, "NOT_RESERVATION_OWNER")
+    assert_error(confirm(client, "nope"), 404, "RESERVATION_NOT_FOUND")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"paymentMethod": "4111111111111111"}, {"paymentMethod": "pm_x", "amountMinor": 1}],
+)
+def test_confirm_body_is_validated(client, catalogue, body, payments):
+    reservation_id = held_id(client, catalogue)
+
+    response = client.post(f"/v1/reservations/{reservation_id}/confirm", json=body)
+
+    assert_error(response, 422, "VALIDATION_ERROR")  # no card numbers, no client-set amounts
+    assert payments.charges == []
+
+
+def test_confirm_needs_the_attendee_role(client, catalogue, act_as):
+    reservation_id = held_id(client, catalogue)
+    act_as(ORGANISER)
+
+    assert confirm(client, reservation_id).status_code == 403

@@ -6,13 +6,21 @@ attendee only ever sees their own reservations:
   - someone else's reservation         -> 403 NOT_RESERVATION_OWNER
 """
 
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Response
 
 from app.auth import AttendeeCaller
 from app.catalogue import CatalogueUnavailableError
-from app.dependencies import Holds
+from app.confirmations import (
+    HoldExpiredError,
+    PaymentDeclinedError,
+    PaymentPendingError,
+    PaymentProviderError,
+    TooManyAttemptsError,
+)
+from app.dependencies import Confirmations, Holds
 from app.errors import APIError, error_responses
 from app.holds import (
     ActiveHoldExistsError,
@@ -25,8 +33,17 @@ from app.holds import (
     ReservationNotFoundError,
     SoldOutError,
 )
-from app.models import Reservation, ReservationCreate, ReservationOut, ReservationPage
+from app.models import (
+    ConfirmRequest,
+    Reservation,
+    ReservationCreate,
+    ReservationOut,
+    ReservationPage,
+    ReservationStatus,
+)
 from app.pagination import MAX_TOKEN_LENGTH, InvalidPageTokenError, decode_token, encode_token
+
+logger = logging.getLogger("reservation")
 
 router = APIRouter(prefix="/v1/reservations", tags=["reservations"])
 
@@ -48,7 +65,8 @@ def place_hold(
 ) -> ReservationOut:
     """Hold one place on a published event for `expiresAt - createdAt` (10 minutes).
 
-    409 codes: SOLD_OUT, EVENT_STARTED, EVENT_NOT_BOOKABLE (cancelled), ACTIVE_HOLD_EXISTS
+    409 codes: SOLD_OUT, EVENT_STARTED, EVENT_NOT_BOOKABLE (cancelled or unpriced),
+    ACTIVE_HOLD_EXISTS
     (one active hold per attendee per event; `Location` points at the existing one)."""
     try:
         reservation = holds.place(body.event_id, caller.user_id)
@@ -115,9 +133,83 @@ def _load_owned(holds: Holds, reservation_id: str, caller: AttendeeCaller) -> Re
     response_model=ReservationOut,
     responses=error_responses(401, 403, 404, 422),
 )
-def get_reservation(reservation_id: str, caller: AttendeeCaller, holds: Holds) -> ReservationOut:
-    """One of the caller's reservations."""
-    return ReservationOut.from_reservation(_load_owned(holds, reservation_id, caller), holds.now())
+def get_reservation(
+    reservation_id: str, caller: AttendeeCaller, holds: Holds, confirmations: Confirmations
+) -> ReservationOut:
+    """One of the caller's reservations. A payment left pending by an interrupted confirm is
+    settled here once it's old enough (see confirm)."""
+    reservation = _load_owned(holds, reservation_id, caller)
+    if reservation.status is ReservationStatus.PAYMENT_PENDING:
+        try:
+            reservation = confirmations.recover(reservation, holds.now())
+        except PaymentPendingError:
+            pass  # too early to ask, or still undecided: show it as it is
+        except Exception:
+            # A read shouldn't fail because settling did; the next confirm/GET tries again.
+            logger.exception("payment recovery failed", extra={"reservationId": reservation_id})
+            reservation = _load_owned(holds, reservation_id, caller)
+    return ReservationOut.from_reservation(reservation, holds.now())
+
+
+@router.post(
+    "/{reservation_id}/confirm",
+    response_model=ReservationOut,
+    responses={
+        202: {
+            "model": ReservationOut,
+            "description": "Payment outcome not known yet "
+            "(PAYMENT_PENDING): call confirm again in a few seconds",
+        },  # fmt: skip
+        **error_responses(401, 402, 403, 404, 409, 422, 502, 503),
+    },
+)
+def confirm_reservation(
+    reservation_id: str,
+    body: ConfirmRequest,
+    caller: AttendeeCaller,
+    holds: Holds,
+    confirmations: Confirmations,
+    response: Response,
+) -> ReservationOut:
+    """Pay for a held place (free events skip payment) and make it the attendee's: 200
+    CONFIRMED. Safe to retry: a CONFIRMED reservation is returned unchanged.
+
+    402 PAYMENT_DECLINED and 502 PAYMENT_PROVIDER_ERROR keep the hold: try again (another
+    method) until it expires. 409 codes: HOLD_EXPIRED (a charge made too late is refunded),
+    RESERVATION_NOT_HELD, EVENT_NOT_BOOKABLE, TOO_MANY_PAYMENT_ATTEMPTS (5)."""
+    try:
+        reservation = confirmations.confirm(reservation_id, caller.user_id, body.payment_method)
+    except ReservationNotFoundError as exc:
+        raise APIError(404, "RESERVATION_NOT_FOUND", "Reservation not found") from exc
+    except NotReservationOwnerError as exc:
+        raise APIError(403, "NOT_RESERVATION_OWNER", "This reservation isn't yours") from exc
+    except PaymentPendingError as exc:
+        response.status_code = 202
+        return ReservationOut.from_reservation(exc.reservation, holds.now())
+    except PaymentDeclinedError as exc:
+        raise APIError(402, "PAYMENT_DECLINED", exc.error.message) from exc
+    except PaymentProviderError as exc:
+        raise APIError(
+            502, "PAYMENT_PROVIDER_ERROR", "The payment service failed; nothing was charged"
+        ) from exc
+    except HoldExpiredError as exc:
+        message = "Your hold expired before the payment completed"
+        if exc.refunded:
+            message += "; the payment has been refunded"
+        raise APIError(409, "HOLD_EXPIRED", message) from exc
+    except NotHeldError as exc:
+        raise APIError(
+            409, "RESERVATION_NOT_HELD", f"This reservation is {exc.status.value.lower()}"
+        ) from exc
+    except EventNotBookableError as exc:
+        raise APIError(409, "EVENT_NOT_BOOKABLE", "This reservation has no price") from exc
+    except TooManyAttemptsError as exc:
+        raise APIError(
+            409, "TOO_MANY_PAYMENT_ATTEMPTS", "Too many payment attempts for this reservation"
+        ) from exc
+    except BusyError as exc:
+        raise BUSY from exc
+    return ReservationOut.from_reservation(reservation, holds.now())
 
 
 @router.post(

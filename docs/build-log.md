@@ -1506,3 +1506,85 @@ matches Catalogue's.
   (function update only); backfill run; a second dry run found 0 without a price; the public
   API returns the prices. Repo suite 257 passed, including a new e2e charge of LKR 1,000,000.00
   (the new limit) and a 422 one unit above it.
+
+## Phase 1 – Step 6c-1: confirm and pay, with recovery and refunds
+
+**What:** `POST /v1/reservations/{id}/confirm {paymentMethod}` turns a hold into a confirmed
+reservation, charging the price through Mock Payment. Holds now carry the price the attendee
+saw, a declined card keeps the hold, an unknown payment outcome is settled later instead of
+guessed, and a charge that can no longer be honoured is refunded.
+
+**Design (agreed, see the 6c entry in CLAUDE.md's decisions):**
+- **Price snapshot:** the capacity counter stores the event's price next to its capacity, and
+  each hold copies it onto the reservation, so confirm charges what the attendee was shown
+  even if they wait. Events without a price, unpublished events and events that have started
+  get 409 `EVENT_NOT_BOOKABLE`. Counters created before prices fetch it from Catalogue once
+  (`attribute_not_exists(price)`).
+- **States:** HELD → `PAYMENT_PENDING` → CONFIRMED. Entering `PAYMENT_PENDING` is a
+  conditional update (`status = HELD AND expiresAt > now AND paymentAttempt = previous`),
+  so two confirms can't both start paying, and a hold can't expire or be released while a
+  charge may be running (release → 409). There is no FAILED status: a failure goes back to HELD.
+- **One Idempotency-Key per attempt**, `<reservationId>:<attempt>`. A retry of the same attempt
+  can never charge twice; a new attempt after a decline gets a new key. Up to 5 attempts
+  (409 `TOO_MANY_PAYMENT_ATTEMPTS`).
+- **Outcomes:** 201 → one transaction (reservation CONFIRMED, counter `held-1, confirmed+1`,
+  delete the active-hold guard) → 200. 402 → HELD + 402 `PAYMENT_DECLINED`. 500
+  `PROVIDER_ERROR` (nothing charged) → HELD + 502. Timeout, broken body or connection error →
+  re-POST once with the same key; still unknown → 202 `PAYMENT_PENDING`.
+- **Recovery:** a reservation pending for over 30 s is settled by the next confirm or GET,
+  looking the key up in Mock Payment: charged → confirm; not found or declined → HELD (or
+  EXPIRED if the hold has run out); still in progress → left alone.
+- **Compensation:** if the finishing transaction fails after a successful charge (something
+  else settled the reservation in between), the charge is refunded with key
+  `refund:<reservationId>:<attempt>` and the attendee gets 409 `HOLD_EXPIRED`, which says the
+  payment was refunded.
+- Free events confirm without a payment call. Confirming a CONFIRMED reservation returns it
+  unchanged (200), so a client retrying after a lost response gets the same answer.
+- `app/payments.py` calls Mock Payment with stdlib `urllib` and signs each request with
+  botocore's `SigV4Auth` using the Lambda role's credentials, 5 s timeout, Lambda timeout 20 s
+  (two attempts plus the rest of the request). `app/confirmations.py` holds the state machine.
+
+**Concepts:**
+- **The unknown outcome:** a timeout doesn't mean the charge failed; the provider may have
+  charged and the response was lost. Retrying with a new key could charge twice, giving up
+  could take money without a ticket. With an idempotency key the safe move is to ask again
+  with the same key, and if that still doesn't answer, record "pending" and find out later.
+- **Calling an IAM-protected API from Lambda:** Mock Payment's routes use `AWS_IAM` auth, so
+  Reservation's role needs `execute-api:Invoke` on
+  `arn:aws:execute-api:<region>:<acct>:<apiId>/<stage>/<METHOD>/<path>`. The policy allows
+  `<apiId>/*/*/v1/payments*`: any stage and method, payment routes only. The API ID comes from
+  SSM through an `AWS::SSM::Parameter::Value<String>` template parameter, which CloudFormation
+  resolves at deploy time.
+- **Compensation instead of a distributed transaction:** the charge and the DynamoDB write
+  can't be one atomic step across two services. When the second step fails after the first
+  succeeded, a compensating action (the refund) undoes the first.
+
+**Changes from the design:**
+- A hold reads the price (from the counter, or Catalogue for a new counter) before its
+  transaction, so when two first holds race to create the counter, the loser now uses the
+  winner's counter straight away instead of backing off. The race test was updated.
+- `pm_timeout` confirms with 200 on the first call instead of 202: Mock Payment records the
+  charge before it hangs, so the same-key retry replays it. The 202 path and the recovery via
+  lookup are covered by unit and API tests with a fake payment client.
+- "Release while pending is refused" is an API-level test, not e2e (holding a real payment
+  pending long enough to race it would make the test slow and flaky).
+- A refund is recorded as `refundedPaymentIds` on the reservation rather than a new status.
+- The "capacity counter created" log line is only written when this call created it.
+
+**Problems hit:**
+- The first e2e run failed everywhere with no `price` in the hold response: the deploy had
+  created the change set but it was never executed (the confirmation prompt wasn't answered).
+  `aws cloudformation list-change-sets` showed it still `AVAILABLE`; deploying again fixed it.
+- Mutation checks: making `start_payment` ignore the hold's expiry broke no test, so
+  repository-level tests of each condition were added; they now catch it.
+
+**Verified:**
+- 198 Reservation unit tests (payment client: every status, retry with the same key, signing,
+  timeouts; confirm: success, decline, provider error, unknown → pending, recovery each way,
+  expiry, attempt cap, parallel confirms, refund on a failed finish, free events; API status
+  codes; template permissions and timeout); ruff clean; `sam validate --lint` clean.
+- Deployed; 9 new e2e tests against the real Mock Payment (success and a repeated confirm,
+  decline then success on attempt 2, insufficient funds, `pm_error` keeps the hold,
+  `pm_timeout`/`pm_malformed`/`pm_slow` each charge exactly once, free event, another user's
+  reservation 403). Repo suite 266 passed. Lambda logs show only the expected warnings
+  (timeout, non-JSON response, provider error) and no personal data, only IDs.

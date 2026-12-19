@@ -1,8 +1,10 @@
-"""Catalogue API client: how Reservation learns an event's capacity (ADR 0003).
+"""Catalogue API client: how Reservation learns an event's capacity and price (ADR 0003).
 
 Called once per event, when its first reservation arrives and the capacity counter doesn't
-exist yet. It uses Catalogue's public `GET /v1/events/{id}`, which needs no token and only
-returns PUBLISHED and CANCELLED events (drafts are 404), so no service credentials are needed.
+exist yet (or a counter from before prices has none). Both are locked once an event is
+published, so the copy never goes stale. It uses Catalogue's public `GET /v1/events/{id}`,
+which needs no token and only returns PUBLISHED and CANCELLED events (drafts are 404), so no
+service credentials are needed.
 
 The correlation ID is forwarded, so Catalogue's log line for this call carries the same ID as
 the reservation request that caused it.
@@ -26,6 +28,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from app.correlation import HEADER, get_correlation_id
+from app.models import Price
 
 logger = logging.getLogger("reservation")
 
@@ -45,6 +48,7 @@ class CatalogueEvent:
     status: str  # PUBLISHED or CANCELLED (the public route never returns drafts)
     capacity: int
     starts_at: datetime
+    price: Price | None = None  # null for events created before prices (not bookable)
 
 
 # fetch(url, headers) -> (status, body). Swappable so tests never make network calls.
@@ -90,6 +94,7 @@ class CatalogueClient:
                 status=str(data["status"]),
                 capacity=int(data["capacity"]),
                 starts_at=starts_at,
+                price=_price(data.get("price")),
             )
             if event.event_id != event_id or event.capacity < 1:
                 raise ValueError("unexpected event")
@@ -118,3 +123,16 @@ class CatalogueClient:
                 )
             self._sleep(random.uniform(*RETRY_WAIT_SECONDS))
         raise AssertionError("unreachable: the last attempt returns or raises")
+
+
+def _price(data: object) -> Price | None:
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise ValueError("price is not an object")
+    amount, currency = data["amountMinor"], data["currency"]
+    if not isinstance(amount, int) or isinstance(amount, bool) or amount < 0:
+        raise ValueError("amountMinor is not a non-negative integer")
+    if not isinstance(currency, str) or not currency.isalpha() or len(currency) != 3:
+        raise ValueError("currency is not a 3-letter code")
+    return Price(amount_minor=amount, currency=currency)

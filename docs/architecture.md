@@ -107,15 +107,19 @@ sequenceDiagram
   else place available
     R-->>A: 201 reservation HELD
   end
-  A->>R: POST /v1/reservations/{id}/confirm
-  R->>P: POST /v1/payments (Idempotency-Key = reservationId)
-  alt payment fails / times out
-    R->>R: compensate: release hold (held -= 1), status FAILED
+  A->>R: POST /v1/reservations/{id}/confirm {paymentMethod}
+  R->>R: HELD → PAYMENT_PENDING (if not expired; the place stays held)
+  R->>P: POST /v1/payments (Idempotency-Key = reservationId:attempt)
+  alt declined / provider error (nothing charged)
+    R->>R: back to HELD with lastPaymentError (try another method until expiry)
     R-->>A: 402 / 502 with error body
+  else response lost (timeout, broken body)
+    R->>P: same request, same key (replays the stored result)
+    R-->>A: 200 CONFIRMED, or 202 PAYMENT_PENDING (settled later by key lookup)
   else payment succeeds
-    R->>R: status CONFIRMED, held -= 1, confirmed += 1
-    R->>Q: IssueTicket {reservationId, correlationId}
+    R->>R: transaction: CONFIRMED, held -= 1, confirmed += 1, delete guard
     R-->>A: 200 CONFIRMED
+    R--)Q: IssueTicket {reservationId, correlationId} (6c-2: via the table's stream)
     Q->>T: deliver message (retried on failure)
     T->>T: PutItem ticket if attribute_not_exists(reservationId)
   end
@@ -139,7 +143,8 @@ requests cannot both pass.
 | Overselling the last place | Counter update with `available > 0` (`available` = capacity − held − confirmed), in one transaction with the hold | `409 Conflict` |
 | Duplicate ticket when SQS redelivers a message | `PutItem` with `attribute_not_exists(reservationId)` | treat as success (already issued) |
 | Double entry at the door | `UpdateItem` with `status = ISSUED` → set `USED` | `409 Conflict` |
-| Payment fails after a hold was placed | Compensation: release the hold and mark the reservation failed | error to client, capacity restored |
+| Payment fails after a hold was placed | Nothing was charged: the reservation goes back to `HELD` (another method can be tried); the place returns when the hold expires or is released | `402` / `502`, hold kept |
+| Charged, but the reservation can't be confirmed any more | Compensation: refund the payment (idempotent refund key) | `409 HOLD_EXPIRED`, money returned |
 | Duplicate domain events | Consumers dedupe on envelope `eventId` | event ignored |
 
 ## 5. Security model

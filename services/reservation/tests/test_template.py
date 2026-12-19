@@ -5,14 +5,15 @@ import importlib
 from app.repository import BY_USER
 from tests.cfn import load_template, resource
 
-# Exactly the DynamoDB calls app/repository.py makes (transaction items are authorised as
+# Exactly the AWS calls the app makes (transaction items are authorised as
 # their own Update/Put/Delete actions). A new call fails this test until the policy is updated.
-EXPECTED_DYNAMODB_ACTIONS = {
+EXPECTED_ACTIONS = {
     "dynamodb:GetItem",
     "dynamodb:PutItem",
     "dynamodb:UpdateItem",
     "dynamodb:DeleteItem",
     "dynamodb:Query",
+    "execute-api:Invoke",  # Mock Payment (app/payments.py)
 }
 
 
@@ -28,11 +29,20 @@ def test_function_policy_is_least_privilege():
     statements = policy_statements()
     actions = {a for s in statements for a in s["Action"]}
 
-    assert actions == EXPECTED_DYNAMODB_ACTIONS  # no Scan, no SSM, no other tables
+    assert actions == EXPECTED_ACTIONS  # no Scan, no SSM, no other tables
     for statement in statements:
         assert statement["Effect"] == "Allow"
         assert "*" not in statement["Action"]
         assert statement["Resource"] != "*"
+
+
+def test_only_the_mock_payment_payment_routes_can_be_invoked():
+    [statement] = [s for s in policy_statements() if "execute-api:Invoke" in s["Action"]]
+
+    assert statement["Action"] == ["execute-api:Invoke"]
+    resource_arn = statement["Resource"]["!Sub"]
+    assert ":${MockPaymentApiId}/*/*/v1/payments*" in resource_arn  # one API, payment paths only
+    assert resource_arn.startswith("arn:${AWS::Partition}:execute-api:${AWS::Region}:")
 
 
 def test_query_is_the_only_action_on_the_index():
@@ -56,8 +66,11 @@ def test_function_gets_the_settings_the_app_reads():
     assert env["RESERVATIONS_TABLE_NAME"] == {"!Ref": "ReservationsTable"}
     assert env["CATALOGUE_API_URL"] == {"!Ref": "CatalogueApiUrl"}
     assert env["HOLD_MINUTES"] == {"!Ref": "HoldMinutes"}
+    assert env["MOCK_PAYMENT_API_URL"] == {"!Ref": "MockPaymentApiUrl"}
     params = load_template()["Parameters"]
     assert params["CatalogueApiUrl"]["Default"] == "/tessera/dev/catalogue/api-url"
+    assert params["MockPaymentApiUrl"]["Default"] == "/tessera/dev/mock-payment/api-url"
+    assert params["MockPaymentApiId"]["Default"] == "/tessera/dev/mock-payment/api-id"
     assert params["HoldMinutes"]["Default"] == 10
 
 
@@ -139,3 +152,10 @@ def test_stack_publishes_its_url_for_other_services():
     props = resource("ReservationApiUrlParameter")["Properties"]
 
     assert props["Name"] == {"!Sub": "/tessera/${Env}/reservation/api-url"}
+
+
+def test_timeout_leaves_room_for_a_retried_payment_call_but_not_api_gateways_limit():
+    from app.payments import TIMEOUT_SECONDS
+
+    timeout = function_props()["Timeout"]
+    assert 2 * TIMEOUT_SECONDS + 5 <= timeout < 30

@@ -59,14 +59,14 @@ class RacedCounterCreation:
         self._winner_holds = winner_holds  # optional: the winner's hold, run during the race
         self.raced = False
 
-    def create_counter(self, event_id, capacity, starts_at):
+    def create_counter(self, event_id, capacity, starts_at, price=None):
         if not self.raced:
             self.raced = True
-            self._repo.create_counter(event_id, self._winner_capacity, starts_at)
+            self._repo.create_counter(event_id, self._winner_capacity, starts_at, price)
             if self._winner_holds:
                 self._winner_holds(event_id)
             raise ItemBusyError()
-        return self._repo.create_counter(event_id, capacity, starts_at)
+        return self._repo.create_counter(event_id, capacity, starts_at, price)
 
     def __getattr__(self, name):
         return getattr(self._repo, name)
@@ -292,8 +292,9 @@ def test_losing_the_counter_creation_race_retries_the_hold(repo, catalogue, cloc
     reservation = service.place(event_id, "att-1")
 
     assert raced.raced and reservation.status == ReservationStatus.HELD
-    assert len(sleeps) == 1  # backed off once, then the hold went through
+    assert sleeps == []  # the counter is created before the hold, so the winner's is just used
     assert repo.get_counter(event_id).held == 1
+    assert repo.get_counter(event_id).capacity == 5  # the winner's counter, not a second one
 
 
 def test_losing_the_counter_race_for_the_last_place_is_sold_out(repo, catalogue, clock):

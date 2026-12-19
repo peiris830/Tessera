@@ -10,9 +10,13 @@ cancelled, the per-item reasons say what to do next:
   TransactionConflict -> another request was writing the same items (e.g. the counter in a
                        launch-day rush): wait a short, random time and try again
 
+Before the transaction, the hold reads the event's price from its counter (fetching it from
+Catalogue once if the counter is new or older than prices) and copies it onto the
+reservation: confirm charges exactly the price the attendee was shown.
+
 Expiry is lazy in Phase 1: nothing runs when a hold expires. An expired hold is reported as
-EXPIRED straight away, and its place is returned the next time its owner reserves or
-releases (and on confirm, from step 6c). Phase 2 adds a background release.
+EXPIRED straight away, and its place is returned the next time its owner reserves, releases
+or confirms. Phase 2 adds a background release.
 """
 
 import logging
@@ -24,8 +28,8 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.catalogue import CatalogueClient
-from app.models import Reservation, ReservationStatus
+from app.catalogue import CatalogueClient, CatalogueEvent
+from app.models import Price, Reservation, ReservationStatus
 from app.repository import (
     END_RESERVATION,
     HOLD_COUNTER,
@@ -50,7 +54,7 @@ class EventNotFoundError(Exception):
 
 
 class EventNotBookableError(Exception):
-    """The event exists but can't be booked (cancelled)."""
+    """The event exists but can't be booked (cancelled, or created before prices)."""
 
 
 class EventStartedError(Exception):
@@ -107,6 +111,10 @@ class HoldService:
         self._clock = clock
         self._sleep = sleep
 
+    @property
+    def repo(self) -> ReservationRepository:
+        return self._repo
+
     def now(self) -> datetime:
         # Second precision: what the table stores, so returned objects match stored items.
         return self._clock().astimezone(UTC).replace(microsecond=0)
@@ -114,6 +122,7 @@ class HoldService:
     # ---------- place
 
     def place(self, event_id: str, user_id: str) -> Reservation:
+        price = self._price(event_id)
         for attempt in range(MAX_ATTEMPTS):
             now = self.now()
             reservation = Reservation(
@@ -124,6 +133,7 @@ class HoldService:
                 created_at=now,
                 updated_at=now,
                 expires_at=now + self._hold_duration,
+                price=price,
             )
             try:
                 self._repo.place_hold(reservation)
@@ -135,12 +145,12 @@ class HoldService:
                     elif exc.failed(HOLD_COUNTER):
                         self._explain_counter_failure(event_id, now)
                     elif exc.conflict:
-                        self._backoff(attempt)
+                        self.backoff(attempt)
                     else:
                         raise
                 except ItemBusyError:
                     # Another first booking created the counter and is mid-transaction on it.
-                    self._backoff(attempt)
+                    self.backoff(attempt)
                 continue
             logger.info(
                 "hold placed",
@@ -157,7 +167,7 @@ class HoldService:
         existing = self._repo.get(existing_id)
         if existing is not None and existing.is_expired_hold(now):
             try:
-                self._end(existing, ReservationStatus.EXPIRED, now)
+                self.end(existing, ReservationStatus.EXPIRED, now)
             except NotHeldError:
                 pass  # someone else ended it first; either way the guard is gone
             return
@@ -174,16 +184,38 @@ class HoldService:
             raise SoldOutError()
         # A place came free between the transaction and this read: try again.
 
+    def _price(self, event_id: str) -> Price:
+        """The price from the counter; from Catalogue (stored for next time) if it has none."""
+        counter = self._repo.get_counter(event_id)
+        if counter is not None and counter.price is not None:
+            return counter.price
+        event = self._bookable_event(event_id, self.now())
+        assert event.price is not None  # _bookable_event refuses events without one
+        try:
+            if counter is None:
+                self._create_counter_from(event)
+            else:
+                self._repo.set_counter_price(event_id, event.price)
+        except ItemBusyError:
+            pass  # another first booking is writing it; the hold loop copes either way
+        return event.price
+
     def _create_counter(self, event_id: str, now: datetime) -> None:
+        self._create_counter_from(self._bookable_event(event_id, now))
+
+    def _bookable_event(self, event_id: str, now: datetime) -> CatalogueEvent:
         event = self._catalogue.get_event(event_id)  # may raise CatalogueUnavailableError
         if event is None:
             raise EventNotFoundError()
-        if event.status != "PUBLISHED":
+        if event.status != "PUBLISHED" or event.price is None:
             raise EventNotBookableError()
         if event.starts_at <= now:
             raise EventStartedError()
-        self._repo.create_counter(event_id, event.capacity, event.starts_at)
-        logger.info("capacity counter created", extra={"eventId": event_id})
+        return event
+
+    def _create_counter_from(self, event: CatalogueEvent) -> None:
+        if self._repo.create_counter(event.event_id, event.capacity, event.starts_at, event.price):
+            logger.info("capacity counter created", extra={"eventId": event.event_id})
 
     # ---------- read
 
@@ -213,11 +245,12 @@ class HoldService:
             if reservation.is_expired_hold(now)
             else ReservationStatus.RELEASED
         )
-        self._end(reservation, status, now)
+        self.end(reservation, status, now)
         logger.info("hold ended", extra={"reservationId": reservation_id, "status": status.value})
         return replace(reservation, status=status, updated_at=now)
 
-    def _end(self, reservation: Reservation, status: ReservationStatus, now: datetime) -> None:
+    def end(self, reservation: Reservation, status: ReservationStatus, now: datetime) -> None:
+        """End a HELD reservation (RELEASED or EXPIRED) and return its place."""
         for attempt in range(MAX_ATTEMPTS):
             try:
                 self._repo.end_hold(reservation, status, now)
@@ -228,10 +261,10 @@ class HoldService:
                     raise NotHeldError(current.status if current else status) from exc
                 if not exc.conflict:
                     raise
-                self._backoff(attempt)
+                self.backoff(attempt)
         raise BusyError()
 
-    def _backoff(self, attempt: int) -> None:
+    def backoff(self, attempt: int) -> None:
         # "Full jitter": a random wait up to an exponentially growing cap, so requests that
         # collided don't all retry at the same instant and collide again.
         self._sleep(random.uniform(0, BASE_BACKOFF_SECONDS * 2**attempt))

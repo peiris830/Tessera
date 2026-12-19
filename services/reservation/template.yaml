@@ -4,8 +4,9 @@
 # one Lambda behind an HTTP API with the Cognito JWT authorizer, and this service's own
 # DynamoDB table. Stack name: tessera-<env>-reservation.
 #
-# Prerequisites: the shared stack (Cognito SSM parameters) and the Catalogue stack (its API
-# URL in SSM, used to learn an event's capacity on its first reservation, ADR 0003).
+# Prerequisites: the shared stack (Cognito SSM parameters), the Catalogue stack (its API URL
+# in SSM, used to learn an event's capacity and price on its first reservation, ADR 0003) and
+# the Mock Payment stack (its API URL and ID in SSM, for confirm; ADR 0004).
 
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
@@ -30,6 +31,16 @@ Parameters:
     Type: AWS::SSM::Parameter::Value<String>
     Default: /tessera/dev/catalogue/api-url
     Description: SSM parameter holding the Catalogue API base URL (from the Catalogue stack).
+  # AWS::SSM::Parameter::Value<String>: CloudFormation reads the parameter's value at deploy
+  # time, so no URLs or IDs are copied into this template.
+  MockPaymentApiUrl:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /tessera/dev/mock-payment/api-url
+    Description: SSM parameter holding the Mock Payment API base URL (from its stack).
+  MockPaymentApiId:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /tessera/dev/mock-payment/api-id
+    Description: SSM parameter holding the Mock Payment API ID, used to scope execute-api:Invoke.
 
   AllowedOrigins:
     Type: CommaDelimitedList
@@ -109,11 +120,14 @@ Resources:
       Runtime: python3.12
       Architectures: [arm64]
       MemorySize: 512
-      Timeout: 10
+      # Confirm can take a while: a 5 s payment call, a retry with the same key and the
+      # DynamoDB writes. API Gateway gives up at 30 s, so this stays well below.
+      Timeout: 20
       Environment:
         Variables:
           RESERVATIONS_TABLE_NAME: !Ref ReservationsTable
           CATALOGUE_API_URL: !Ref CatalogueApiUrl
+          MOCK_PAYMENT_API_URL: !Ref MockPaymentApiUrl
           HOLD_MINUTES: !Ref HoldMinutes
           LOG_LEVEL: INFO
       LoggingConfig:
@@ -139,6 +153,14 @@ Resources:
               Action:
                 - dynamodb:Query
               Resource: !Sub ${ReservationsTable.Arn}/index/by-user
+            # Call Mock Payment's IAM-authorised routes (ADR 0004). An execute-api ARN is
+            # <api-id>/<stage>/<METHOD>/<path>: any stage and method, but only the payment
+            # paths (charge, lookup, refunds) of that one API.
+            - Sid: InvokeMockPayment
+              Effect: Allow
+              Action:
+                - execute-api:Invoke
+              Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${MockPaymentApiId}/*/*/v1/payments*
       Events:
         Health:
           Type: HttpApi
